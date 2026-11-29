@@ -111,6 +111,85 @@ above and PR review own that judgment. After delivery, update the
 [README release table](README.md#releases) and the per-channel receipt from
 observed portal/artifact state; do not present a candidate as public.
 
+### Next release scope and introduction storyboard (2026-11-29 draft)
+
+Compare each channel with its last delivered artifact. The
+[November 29 App Store Connect readback](https://github.com/puritysb/AgentDeck/actions/runs/46208106460)
+shows macOS 2.2.3 and iOS 2.2.0 ready for sale. The latest valid builds
+observed for their respective trains are macOS 13001 and iOS 2.2.1 TestFlight
+12601. The four public npm packages report 2.1.5 as `latest`, with 2.1.6 unused
+at the November 29 registry readback.
+
+| Channel | Candidate decision | Evidence before delivery |
+| --- | --- | --- |
+| macOS / Mac App Store | **2.2.4 patch**, after public 2.2.3 build 13001 from `45bac7eca`. Adds the optional permission-wait sound and improves OpenClaw health and Antigravity state reporting. | Export and check the exact Xcode 27 Release candidate. Exercise the sound setting on and off with normally launched Claude Code. Check the localized notes and inherited media against that Store build. |
+| npm / CLI and Node daemon | **2.1.6 patch**, after npm 2.1.5 from `45bac7eca`. Improves OpenClaw health and Antigravity state reporting and updates the native SQLite dependency. | Pack all four packages. Check clean installation and native Node compatibility, then run the three-mode daemon soak with the installed candidate and a real agent turn. |
+| iOS/iPadOS + embedded watchOS | Prepare separately after public iOS 2.2.0 and TestFlight 2.2.1. The scope is the iPhone Duo fold layout and #845 Watch changes. Choose the Store version after device verification and a fresh App Store Connect readback. | On iPhone Duo, verify book and tabletop layouts. Test paired iPhone-to-Watch updates, foreground sync, offline recovery, complication links and Smart Stack on a paired Watch. |
+| Android | Defer the CI wait display patch until a signed candidate shows the corrected state on hardware. | Verify the release APK/AAB, the aquarium's WAIT label and the passage out of waiting when CI finishes. |
+| ESP32 firmware | Defer the display changes while physical tests are pending. The T-Embed knob and T-Display-S3-Pro strip remain experimental. | Check TRMNL, TTGO, 4.2-inch e-ink and the TC001 glyph on the affected boards. Verify the release matrix and artifact manifest when cutting firmware. |
+| Stream Deck / Ulanzi / Vobot | Compare against the delivered package for each channel before proposing a version. | Verify a user-visible package delta, then exercise the DRM-processed Stream Deck dials, Ulanzi Studio LCD keys, or Vobot Mini Dock attention and recovery as applicable. |
+
+The npm and macOS baselines already contain the changes to the terminal
+Dashboard, CI wait verdicts, command activity text, macOS Work layout and
+Codex answers in Timeline where those changes apply. The Node pixel glyph
+fix is also in the npm 2.1.5 source. The Android wait display and the TC001
+firmware still have their own delivery gates.
+
+The dated npm and macOS changelog entries are candidate copy. Confirm the
+delivery date, exact build and runtime evidence before tagging or submitting.
+App uploads, tags, public package publication and the web video remain on hold.
+
+#### Introduction video storyboard
+
+Use the November 28 App Motion Kit scene fields (`source`, `start`, `sec`,
+`title`, `tag` and optional web `crop`) with fresh AgentDeck captures and
+AgentDeck branding. Record original-speed takes with a fictional workspace;
+label the example sessions. Capture an actual supported request and response
+and retain the on-screen result from the same session. If the Store candidate
+only supports reading the selected request, end that cut on the request and
+its context. Capture a supported response using its own verified app/host
+combination for the web and community cuts.
+
+The November 29 web draft uses a Mac Dashboard capture with a connected
+local Node daemon and a disposable OpenCode session named `Local Demo`. It
+labels the example sessions throughout.
+
+| Time in web cut | Shot | On-screen evidence |
+| --- | --- | --- |
+| 00–04 | Show three example sessions in the Mac Dashboard. | `Local Demo` changes to `APPROVE`. |
+| 04–13 | Open `Local Demo` from the Dashboard. | The session name and its `node --test` request appear in Work. |
+| 13–23 | Click `Allow once` in the Mac Work tab. | The approval buttons disappear and the session starts working. |
+| 23–30 | Follow `Local Demo` back to the Dashboard Timeline. | The same session reports `One test passed`. |
+| 30–43 | Keep the Mac Work tab footage. Show where pending requests appear and where to find the session after approval, then return to Dashboard. | Work shows `Local Demo` before and after approval. |
+| 43–52 | Show the Dashboard result again, then the live preview call to action. | The Timeline retains the result and the closing caption points to the live preview. |
+
+This release omits the Vobot hardware shot. The 52-second draft is a
+1920 × 1080 H.264 MP4 at 30 fps with no audio track. The muted review at
+430 px confirmed that the approval state is visible within three seconds
+and that the request, one-time approval and test result are readable.
+
+When the web cut is published, place it in the first introduction slot on
+the [product page](https://puritysb.github.io/AgentDeck/). Keep the existing
+2:24 product tour available for detail and place device and marketplace
+links in setup.
+
+| Cut | Timing and edit |
+| --- | --- |
+| Community, 35 s | 00–04 wait appears, 04–12 read the request, 12–22 respond, 22–31 show the result, 31–35 close on the original question of how to notice a waiting session. |
+| App Store, 28 s | 00–04 wait appears, 04–12 open the request, 12–22 show the supported action or request context, 22–28 show the corresponding result or stay on the readable request. Use the waiting session as the poster frame. |
+
+Use platform-specific app captures for the Store cut. Export Mac at
+1920 × 1080 landscape and each iPhone/iPad cut at the accepted size for its
+target display.
+
+For future edits, recheck the cut at mobile size with sound muted. The wait
+should be legible within three seconds and the action understandable within
+ten seconds. Keep captions clear of controls, remove private session details
+from capture, and verify the poster and captions for each release locale. See the
+[feature matrix](docs/appstore-feature-matrix.md) and
+[Apple preview specifications](https://developer.apple.com/help/app-store-connect/reference/app-information/app-preview-specifications/).
+App upload and public deployment remain on hold.
+
 ### npm 2.1.5 and macOS 2.2.3 release decision (2026-11-25)
 
 | Target / routes | Last verified public version | Proposed version | Class and user-visible reason |
