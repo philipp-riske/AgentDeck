@@ -47,6 +47,24 @@ Use your Mac or terminal on its own, then add the displays that fit your desk.
   <a href="https://puritysb.github.io/AgentDeck/design-system/">Design system</a>
 </p>
 
+## New in 2.3 · Your agents at the Mac notch
+
+[![AgentDeck 2.3 for Mac: session marks and Claude and Codex usage beside the notch, then the expanded island](docs/media/current/agentdeck-230-mac-preview.gif)](https://puritysb.github.io/AgentDeck/#mac-230)
+
+On a MacBook with a camera notch, session marks appear on the left and available
+usage on the right. When a session needs you, the island opens automatically.
+Click to see waiting sessions first, then select one to return to its workspace
+or view the request in the Dashboard. Turn off **Show session status at the notch**
+in Settings to restore the menu bar icon.
+
+The video uses example sessions and simulates the notch on an external display.
+It shows Codex usage alongside Claude usage supplied by the Node daemon.
+In the refreshed aquarium, resting residents settle on the sand and an amber
+badge marks sessions waiting for you.
+
+[Watch the 1-minute 2.3 Mac video](https://puritysb.github.io/AgentDeck/#mac-230) ·
+[Mac App Store](https://apps.apple.com/app/id6784822497?pt=128040795&ct=github-readme-202610&mt=8)
+
 ## AgentDeck · 2.0 product tour
 
 [![AgentDeck product tour: sessions, collaboration, usage, real answers, evaluation and devices](docs/media/current/agentdeck-200-product-tour-preview.gif)](https://puritysb.github.io/AgentDeck/#product-tour)
@@ -147,6 +165,20 @@ D200X support covers LCD keys, not encoders. See the
 [hardware compatibility matrix](docs/hardware-compatibility.md) for model-specific limits.
 
 [**Browse device photos and live previews →**](https://puritysb.github.io/AgentDeck/hardware/)
+
+### OpenClaw on three decks
+
+Hold **VOICE** and speak into your Mac’s microphone. Once transcription finishes, you can record the next prompt while OpenClaw answers the first. With spoken replies enabled, you hear a reply for each turn. **GATEWAY** opens the dashboard. The OpenClaw key beside **BACK** shows the current state.
+
+| Stream Deck | Stream Deck+ | Ulanzi D200H |
+|---|---|---|
+| [![Stream Deck OpenClaw keys](docs/media/openclaw-keys-stream-deck.jpg)](docs/media/openclaw-keys-stream-deck.jpg) | [![Stream Deck+ OpenClaw keys](docs/media/openclaw-keys-stream-deck-plus.jpg)](docs/media/openclaw-keys-stream-deck-plus.jpg) | [![Ulanzi D200H OpenClaw keys](docs/media/openclaw-keys-d200h.jpg)](docs/media/openclaw-keys-d200h.jpg) |
+
+The top of each panel is a hardware photo taken before the update. The bottom shows the December 5, 2026 development build rendering the same example turn on each layout. On Stream Deck+, **VOICE** is the second key in the second row. On Stream Deck and D200H, it is the first.
+
+For observed Claude Code sessions, **PEER VOICE / inbox first** tells you before recording that Claude may receive your words as a teammate message. On macOS, selecting a status-only Antigravity session brings its window forward when AgentDeck can locate it. The deck returns to the session list after 60 seconds of uninterrupted idle time with nothing awaiting your response.
+
+[Key positions and control behavior](docs/streamdeck-layout.md#openclaw-on-three-decks) · [Photo and render sources](marketplace/drafts/2026-12-05-deck-controls/sources.json)
 
 ## A dashboard that feels alive
 
