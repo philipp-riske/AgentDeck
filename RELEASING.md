@@ -111,13 +111,34 @@ above and PR review own that judgment. After delivery, update the
 [README release table](README.md#releases) and the per-channel receipt from
 observed portal/artifact state; do not present a candidate as public.
 
+### npm 2.3.2 release decision (2026-12-07)
+
+Move shared, hooks, bridge and setup together from 2.3.1 to 2.3.2. This patch
+completes local session navigation for the existing Mac island when Node owns
+the connection. Older daemons keep the Dashboard fallback. Verify a Swift
+owner, a Node owner with and without the Mac client, and same-port handoff.
+The pending macOS version remains 2.3.0 with a new build. No mobile, firmware
+or deck plugin update is required.
+
+### npm 2.3.1 release decision (2026-12-06)
+
+The four npm packages move together from 2.3.0 to 2.3.1. This patch improves
+the existing terminal aquarium and limits redraws on slow connections.
+Verify a local terminal and the SSH frame budget, including resize, help,
+full-screen mode and terminal restoration. The Swift preview retains its
+simplified background. No Apple, Android or firmware rebuild is needed for this patch.
+
+### Mobile and Mini Dock follow-up decision (2026-12-06)
+
+This follow-up extends the 2.3.0 aquarium milestone to iPhone and iPad (from 2.2.1, build 13301, with the embedded Watch app) and Android (from 2.1.1, code 32, to code 33). Use an iOS-only upload to keep the Mac review intact. Verify portrait and landscape on both Apple form factors and check the signed Android upgrade and Play path separately. Vobot moves from Gallery 0.3.0 to 2.3.0 for display state, attention and a complete TLS client bundle. Require a Mini Dock run before Gallery submission. These decisions supersede the mobile and Vobot holds below. ESP32 stays unchanged.
+
 ### 2.3.0 release decision — session navigation and deck control (2026-12-06)
 
 A user can identify a waiting session at the MacBook notch or on the deck, select its workspace and keep track of successive OpenClaw voice replies. This shared feature milestone includes the final notch island (`a222df3b3`) and the Mac aquarium composition (`9169cc331`). The two deck listings stay free and retain their existing IDs. This decision supersedes the unsubmitted 2.1.2 deck candidates and the proposed separate host patches. Root compatibility remains 2.0.0.
 
 | Delivery channel | Last public release | Candidate and scope |
 | --- | --- | --- |
-| macOS App Store | 2.2.4 (13201) | **2.3.0**. Default-on notch island with sessions and usage, workspace navigation, aquarium composition and native Swift Gateway queue. Use a macOS-only archive and a fresh CI build number. |
+| macOS App Store | 2.2.4 (13201) | **2.3.0**. The replacement for pending macOS build 13501 keeps 2.3.0 and uses a new CI build number. It adds an optional session island on a selected external display to the existing notch, workspace navigation, aquarium and native Swift Gateway changes. Use a macOS-only archive and a fresh CI build number. |
 | npm CLI and Node daemon | 2.1.6, all four packages | **2.3.0** for shared, hooks, bridge and setup together. Includes Gateway turn matching, observed Claude peer routing and updated terminal identity hooks. All four 2.3.0 registry lookups returned 404 at preparation. |
 | Elgato Marketplace | 2.1.1 (2.1.1.0 package) | **2.3.0.0**. Five profiles, voice routing disclosure, window focus, idle return and brighter OpenClaw detail. [Listing and media](marketplace/elgato/LISTING.md) |
 | Ulanzi Workshop | 2.1.1 | **2.3.0**. Shared LCD controls plus D200H GATEWAY. [Listing and media](marketplace/ulanzi/LISTING.md) |

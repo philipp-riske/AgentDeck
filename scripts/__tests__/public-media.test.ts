@@ -261,3 +261,40 @@ describe('whole-product 2.0 introduction', () => {
     }
   });
 });
+
+describe('evergreen introduction and store galleries', () => {
+  const story = JSON.parse(read('scripts/macos-230-media-story.json'));
+  it.each(['web-intro', 'store-notch', 'store-aquarium'])('keeps %s reusable across releases', id => {
+    const film = story.films[id];
+    expect(film.eyebrow).toBe('AGENTDECK');
+    expect(film.progress).toBe(false);
+    expect(JSON.stringify(film)).not.toMatch(/"callouts"|AGENTDECK \d+\.\d+/i);
+    const titles = film.segments.map(({ title }: { title?: unknown }) => title);
+    const copy = JSON.stringify([story.captions, ...titles]);
+    expect(copy).not.toMatch(/\b\d+\.\d+\b/);
+    if (film.store) expect(film.output).toMatch(/^dist\/mac-previews\//);
+  });
+
+  it('introduces the product by what it does', () => {
+    expect(readme).not.toMatch(/^## .*\d+\.\d+/m);
+    expect(overview).not.toMatch(/(?:New in |AgentDeck |新機能 · |の新機能)\d+\.\d+/i);
+  });
+
+  it.each(['elgato', 'ulanzi'])('keeps %s gallery links and assets scoped to one store', brand => {
+    const base = `marketplace/${brand}/2.3.0`;
+    const gallery = read(`${base}/README.md`);
+    const listing = JSON.parse(read(`${base}/listing.json`));
+    const manifest = JSON.parse(read(`${base}/media-selection.json`));
+    const link = listing.links?.demo ?? listing.additionalLink;
+    expect(link).toMatch(new RegExp(`/${base}/README.md$`));
+    const otherBrand = brand === 'elgato' ? /ulanzi|d200/i : /elgato|stream[ -]?deck/i;
+    expect(gallery + JSON.stringify(listing) + manifest.evidence).not.toMatch(otherBrand);
+    expect(manifest.media).toHaveLength(brand === 'elgato' ? 6 : 4);
+    for (const asset of manifest.media) {
+      if (asset.slot !== 'App icon' && asset.slot !== 'Cover') expect(gallery).toContain(asset.file);
+      expect(asset.file).not.toMatch(/three-decks/);
+      const bytes = readFileSync(join(ROOT, base, asset.file));
+      expect(createHash('sha256').update(bytes).digest('hex')).toBe(asset.sha256);
+    }
+  });
+});

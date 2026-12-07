@@ -45,11 +45,27 @@ bumped, superseded by 1.0.17, and never published, so it exists only in git.
 
 ## Unreleased
 
+## 2026-12-07 — npm 2.3.2
+
+- The Mac session island can return to a local session when the Node daemon
+  owns the connection. The lookup accepts only local requests and excludes
+  remote sessions. The Mac app checks the destination again on click.
+
+## 2026-12-06 — Android 2.3.0
+
+- **Aquarium framing.** OpenClaw grows when there is room in the 3D aquarium.
+  The camera looks lower so you can see the residents near the sand.
+  In 2D, OpenClaw stays above the sand even when it rests.
+
 - **Android aquarium.** A session waiting for a CI result shows `WAIT`
   without a question mark. A CI wait is distinct from a request that
   needs your answer.
 
-## 2026-12-06 — Apple 2.3.0 (macOS)
+## 2026-12-06 — Apple 2.3.0 (macOS, iOS and iPadOS)
+
+- **iPhone and iPad aquarium.** The 3D camera keeps the bottom dwellers in view.
+  OpenClaw has more room in small groups and scales down as the tank fills.
+  In 2D, residents spread out along the sand.
 
 - **macOS notch island.** On a MacBook display with a camera notch, AgentDeck
   grows out of the notch: the left side shows the lead agent and one mark per
@@ -57,11 +73,11 @@ bumped, superseded by 1.0.17, and never published, so it exists only in git.
   when the Node daemon supplies it. Hover to see more, click to open sessions and
   every usage window, and get a brief notice when a session needs you or
   finishes a long turn. While the island is shown it replaces the menu bar
-  icon; right-click it for the Control Tower. The island is on by default; turn
-  off **Show session status at the notch** in Settings to keep the menu bar icon
-  and the Dashboard. Selecting a session returns to a
-  supported iTerm2 tab or the running host app, and other sessions open in the
-  Dashboard.
+  icon. Right-click it for Control Tower. In Settings, choose **Session island**
+  → **Always Show** to use any monitor, including one without a notch.
+  **Automatic** follows the camera notch and **Off** keeps the menu bar icon. Selecting a session returns to an
+  identified Codex thread, Claude chat, iTerm2 pane or running host app.
+  Other sessions open in the Dashboard.
 
 - **macOS aquarium refresh.** Residents of different kinds no longer pile on
   top of each other: a Claude robot, a Codex cloud and an OpenCode ring keep
@@ -75,6 +91,11 @@ bumped, superseded by 1.0.17, and never published, so it exists only in git.
   robot blinks.
 
 - With spoken replies on, dictate again to OpenClaw after transcription. The built-in daemon queues each turn and plays its matching Gateway reply.
+
+## 2026-12-06 — npm 2.3.1
+
+- Run `agentdeck dashboard` and press `z` to expand the aquarium. A school of fish swims around the agents. Working agents leave a trail, and an amber halo marks a session that needs you.
+- The terminal redraws changed cells at up to 20 fps locally or 10 fps over SSH. Set `AGENTDECK_TUI_FPS` to a value from 1 to 60 to adjust the rate. Terminals without truecolor use 256 colors.
 
 ## 2026-12-06 — npm 2.3.0
 
