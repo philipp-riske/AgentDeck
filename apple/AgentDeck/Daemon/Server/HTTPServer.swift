@@ -32,6 +32,7 @@ actor HTTPServer {
     private static let ioQueue = DispatchQueue(label: "dev.agentdeck.http.io", qos: .userInitiated)
 
     private var listener: NWListener?
+    private var handoverKey: LocalHandoverKey?
     private(set) var boundPort: UInt16?
     private var routes: [(method: String, path: String, handler: @Sendable (HTTPRequest) async -> HTTPResponse)] = []
     private var streamRoutes: [(method: String, path: String, handler: @Sendable (HTTPRequest, StreamConnection) async -> Void)] = []
@@ -57,6 +58,7 @@ actor HTTPServer {
         let body: Data?
         let queryParams: [String: String]
         let remoteIP: String
+        var peerOwnedByUser = false
     }
 
     struct HTTPResponse: Sendable {
@@ -165,13 +167,45 @@ actor HTTPServer {
         listener.start(queue: Self.ioQueue)
     }
 
+    func startOwnerSocket(port: UInt16, directory: URL = AgentDeckPaths.daemonOwnerSocketDirectory,
+                          accept: (@Sendable (NWConnection) -> Void)? = nil) throws {
+        handoverKey?.remove()
+        handoverKey = LocalHandoverKey.create(port: port, directory: AgentDeckPaths.daemonHandoverKeyDirectory)
+        let (socketListener, socketURL) = try DaemonOwnerSocket.swiftListener(port: port, directory: directory)
+        socketListener.newConnectionHandler = { [weak self, weak socketListener] conn in
+            Task {
+                guard let self, let socketListener else { conn.cancel(); return }
+                await self.handleOwnerConnection(conn, from: socketListener, accept: accept)
+            }
+        }
+        socketListener.stateUpdateHandler = { state in
+            switch state {
+            case .failed, .cancelled: try? FileManager.default.removeItem(at: socketURL)
+            default: break
+            }
+        }
+        listener = socketListener
+        socketListener.start(queue: Self.ioQueue)
+    }
+
     func stop() {
-        listener?.cancel()
+        handoverKey?.remove()
+        handoverKey = nil
+        let current = listener
+        listener = nil
+        current?.cancel()
+    }
+
+    private func handleOwnerConnection(_ conn: NWConnection, from listener: NWListener,
+                                       accept: (@Sendable (NWConnection) -> Void)?) {
+        guard self.listener === listener else { conn.cancel(); return }
+        if let accept { accept(conn) }
+        else { handleConnection(conn, ownerSocket: true) }
     }
 
     // MARK: - Connection Handling
 
-    private func handleConnection(_ conn: NWConnection) {
+    private func handleConnection(_ conn: NWConnection, ownerSocket: Bool = false) {
         conn.start(queue: Self.ioQueue)
         Self.receiveFullRequest(on: conn) { [weak self] data in
             guard let data, let self else {
@@ -179,8 +213,9 @@ actor HTTPServer {
                 return
             }
             Task {
-                let request = Self.parseHTTPRequest(data, remoteIP: conn.endpoint.debugDescription)
-                let handled = await self.handle(request, on: conn)
+                let ip = ownerSocket ? "127.0.0.1" : WebSocketServer.remoteIPString(conn.endpoint)
+                let request = Self.parseHTTPRequest(data, remoteIP: ip)
+                let handled = await self.handle(request, on: conn, ownerSocket: ownerSocket)
                 if !handled {
                     conn.cancel()
                 }
@@ -295,8 +330,19 @@ actor HTTPServer {
         }
     }
 
+    func verifiedLocalAccount(_ parsed: HTTPRequest, on conn: NWConnection) -> Bool {
+        guard AuthManager.shared.isLocalConnection(parsed.remoteIP) else { return false }
+        if let proof = parsed.headers[DaemonParityRules.localHandoverKeyHeader], handoverKey?.matches(proof) == true {
+            return true
+        }
+        return LocalTCPPeer.sameUser(on: conn)
+    }
+
     /// Route a request, including long-lived stream routes. Returns true if handled.
-    func handle(_ request: HTTPRequest, on conn: NWConnection) async -> Bool {
+    func handle(_ parsed: HTTPRequest, on conn: NWConnection, ownerSocket: Bool = false) async -> Bool {
+        var verified = parsed
+        verified.peerOwnedByUser = ownerSocket || verifiedLocalAccount(parsed, on: conn)
+        let request = verified
         let generation = credentialGeneration
         let admitted: String? = generation?()
         // Stream routes (SSE etc.) bypass route(), so the access policy must

@@ -6,6 +6,8 @@ import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { createServer } from 'node:http';
 import { connect } from 'node:net';
 import WebSocket, { WebSocketServer } from 'ws';
+import { probeDaemonHealth, requestDaemonStandDown } from '../session-registry.js';
+import { hasVerifiedHealthOwner, swiftOwnerSocketPath } from '../local-peer.js';
 import { RelayHub, RelayUplink } from '../daemon-relay.js';
 import { SessionSlotManager, type DeckLayout } from '../../../plugin/src/session-slot-manager.js';
 import { isApprovedPeer, pairingKnocks, recordKnock, resetPairingKnocksForTests } from '../pairing-knocks.js';
@@ -15,7 +17,7 @@ const SD_PLUS_LAYOUT: DeckLayout = { columns: 4, rows: 2, keyCount: 8, family: '
 
 const sources = [
  'App/AgentDeckPaths.swift','Model/SessionWeightRules.generated.swift','Model/PairingCodeRules.generated.swift',
- 'Daemon/Core/Logger.swift','Daemon/Server/DeviceCredentialRules.swift','Daemon/Server/HTTPServer.swift','Daemon/Server/WebSocketServer.swift',
+ 'Daemon/Core/Logger.swift','Daemon/Core/DaemonParityRules.generated.swift','Daemon/Core/LocalPeerOwnership.swift','Daemon/Server/DeviceCredentialRules.swift','Daemon/Server/HTTPServer.swift','Daemon/Server/WebSocketServer.swift',
  'Daemon/Server/PairingCredentialRules.generated.swift','Daemon/Server/AuthManager.swift','Daemon/Server/PairingKnockStore.swift','Daemon/Server/LocalTrust.swift','Daemon/Server/LocalTrustRules.generated.swift',
  'Daemon/Session/GitHubCIClient.swift','Daemon/Session/GitHubCIConnection.swift','Daemon/Session/GitHubCIPolicy.generated.swift',
  'Daemon/Relay/DaemonRelayPolicy.generated.swift','Daemon/Relay/DaemonRelay.swift','Daemon/Relay/DaemonRelayConnection.swift','Daemon/Relay/DaemonRelayUplink.swift',
@@ -29,8 +31,8 @@ describe.skipIf(process.platform!=='darwin')('real mixed Node/Swift relay socket
   execFileSync('xcrun',['swiftc','-swift-version','6','-parse-as-library','-module-cache-path',join(dir,'modules'),...sources,'bridge/src/__tests__/fixtures/daemon-relay-native.swift','-o',binary],{timeout:120_000,stdio:'pipe'});
  },150_000);
  afterAll(()=>{for(const p of children)p.kill('SIGTERM');if(dir)rmSync(dir,{recursive:true,force:true});});
- function native(mode:string,port:number){
-  const data=mkdtempSync(join(dir,'data-'));writeFileSync(join(data,'auth-token'),TOKEN+'\n');
+ function native(mode:string,port:number,profile?:string){
+  const data=profile ?? mkdtempSync(join(dir,'data-'));writeFileSync(join(data,'auth-token'),TOKEN+'\n');
   const child=spawn(binary,[mode,String(port)],{env:{...process.env,AGENTDECK_DATA_DIR:data},stdio:['pipe','pipe','pipe']});children.push(child);
   const frames:Record<string,any>[]=[];let buffer='';let errors='';
   child.stderr!.on('data',b=>{errors+=b.toString();});
@@ -43,6 +45,36 @@ describe.skipIf(process.platform!=='darwin')('real mixed Node/Swift relay socket
    `Native fixture did not become ready (exit=${process.child.exitCode}, signal=${process.child.signalCode}): ${process.errors()}`
   ).toBe(true),{timeout:6000});
  }
+ it('uses Swift’s private Unix socket for owner health, WebSocket and stand-down', async () => {
+  const port = await freePort();
+  const shortTemp = mkdtempSync('/tmp/ad-ctl-');
+  vi.stubEnv('AGENTDECK_DATA_DIR', shortTemp);
+  try {
+   const nativeOwner = native('owner-control', port, shortTemp);
+   await waitForReady(nativeOwner);
+   await vi.waitFor(async () => {
+    const health = await probeDaemonHealth(port);
+    expect(health).toMatchObject({ mode: 'daemon', isSwift: true, ownerVerified: true });
+    expect(health && hasVerifiedHealthOwner(health)).toBe(true);
+   }, { timeout: 5000 });
+   const path = swiftOwnerSocketPath(port);
+   expect(path).toBeDefined();
+   const ws = new WebSocket(`ws://127.0.0.1:${port}`, {
+    createConnection: () => connect(path!), handshakeTimeout: 3000,
+   });
+   try {
+    await new Promise<void>((resolve, reject) => {
+     ws.once('open', resolve);
+     ws.once('error', reject);
+    });
+   } finally { ws.terminate(); }
+   expect(await requestDaemonStandDown(port)).toBe(true);
+   nativeOwner.child.kill('SIGTERM');
+  } finally {
+   vi.unstubAllEnvs();
+   rmSync(shortTemp, { recursive: true });
+  }
+ });
  it('Swift worker publishes to Node hub, reconnects once without duplicates, and refuses unsupported commands',async()=>{
   const http=createServer((_,res)=>{res.setHeader('Content-Type','application/json');res.end(JSON.stringify({mode:'daemon',daemonRelay:true}));});
   const wss=new WebSocketServer({server:http});const hub=new RelayHub({instanceId:'node-hub',onChange:()=>{}});let peer:WebSocket|undefined;let refusals=0,pings=0;
@@ -93,7 +125,7 @@ describe.skipIf(process.platform!=='darwin')('real mixed Node/Swift relay socket
    }
    const paired=new WebSocket(`ws://127.0.0.1:${port}?token=${TOKEN}`,{origin:'https://untrusted.example',handshakeTimeout:2000});
    await new Promise<void>((resolve,reject)=>{paired.once('open',()=>resolve());paired.once('error',reject);});paired.close();
-   uplink=new RelayUplink({target:{host:'127.0.0.1',port},instanceId:'node-worker',hostLabel:'node',snapshot:async()=>[{id:'observed:claude:node',agentType:'claude-code',controlMode:'observed',projectName:'fixture',state:'processing',port:0,alive:true}] as never,execute:cmd=>executed.push(cmd),probeHealth:async()=>{const response=await fetch(`http://127.0.0.1:${port}/health`);return await response.json();},log:()=>{}});
+   uplink=new RelayUplink({target:{host:'127.0.0.1',port,token:TOKEN},instanceId:'node-worker',hostLabel:'node',snapshot:async()=>[{id:'observed:claude:node',agentType:'claude-code',controlMode:'observed',projectName:'fixture',state:'processing',port:0,alive:true}] as never,execute:cmd=>executed.push(cmd),probeHealth:async()=>{const response=await fetch(`http://127.0.0.1:${port}/health`);return await response.json();},log:()=>{}});
    uplink.start();await vi.waitFor(()=>expect(process.frames.some(f=>f.event==='roster'&&f.sessions?.some((s:any)=>s.id==='observed:claude:node'))).toBe(true),{timeout:6000});
    process.child.stdin!.write(JSON.stringify({type:'session_command',sessionId:'observed:claude:node',command:{type:'interrupt'}})+'\n');
    await vi.waitFor(()=>expect(executed).toEqual([{type:'session_command',sessionId:'observed:claude:node',command:{type:'interrupt'}}]),{timeout:3000});
@@ -148,8 +180,11 @@ describe.skipIf(process.platform!=='darwin')('real mixed Node/Swift relay socket
      const generation=existsSync(stateFile)?pairingCredentialGeneration(JSON.parse(readFileSync(stateFile,'utf8'))):undefined;
      expect(isApprovedPeer('192.0.2.1','a'.repeat(32),generation)).toBe(true);
     } finally {if(previousDir===undefined)delete globalThis.process.env.AGENTDECK_DATA_DIR;else globalThis.process.env.AGENTDECK_DATA_DIR=previousDir;resetPairingKnocksForTests();}
-    const ws=new WebSocket(`ws://127.0.0.1:${port}`,{handshakeTimeout:2000});
-    const input=new WebSocket(`ws://127.0.0.1:${port}`,{handshakeTimeout:2000});
+    const credentials = join(process.dataDir, 'auth-credentials.json');
+    const token = existsSync(credentials) ? JSON.parse(readFileSync(credentials, 'utf8')).token : TOKEN;
+    const url = `ws://127.0.0.1:${port}?token=${encodeURIComponent(token)}`;
+    const ws=new WebSocket(url,{handshakeTimeout:2000});
+    const input=new WebSocket(url,{handshakeTimeout:2000});
     const frames:string[]=[];ws.on('message',data=>frames.push(data.toString()));
     try {
      await new Promise<void>((resolve,reject)=>{ws.once('open',resolve);ws.once('error',reject);});

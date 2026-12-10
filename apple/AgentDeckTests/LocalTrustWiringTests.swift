@@ -12,8 +12,10 @@ import XCTest
 /// The HTTP access policy through `DaemonServer.accessPolicyResponse`, the
 /// function the installed policy calls.
 final class DaemonAccessPolicyWiringTests: XCTestCase {
-    private func request(_ head: String, from remoteIP: String = "127.0.0.1") -> HTTPServer.HTTPRequest {
-        HTTPServer.parseHTTPRequest(Data((head + "\r\n\r\n").utf8), remoteIP: remoteIP)
+    private func request(_ head: String, from remoteIP: String = "127.0.0.1", ownerVerified: Bool = true) -> HTTPServer.HTTPRequest {
+        var parsed = HTTPServer.parseHTTPRequest(Data((head + "\r\n\r\n").utf8), remoteIP: remoteIP)
+        parsed.peerOwnedByUser = ownerVerified
+        return parsed
     }
 
     private func decision(_ request: HTTPServer.HTTPRequest) -> HTTPServer.HTTPResponse? {
@@ -25,6 +27,55 @@ final class DaemonAccessPolicyWiringTests: XCTestCase {
         XCTAssertNil(decision(request("GET /status HTTP/1.1\r\nHost: localhost:9120")))
         XCTAssertNil(decision(request("POST /apme/vibe HTTP/1.1\r\nHost: 127.0.0.1:9120\r\nOrigin: http://127.0.0.1:9120")),
                      "the dashboard this daemon serves posts with its own origin")
+    }
+
+    func testOnlyVerifiedLocalOwnerCanRequestHandover() {
+        for path in ["/shutdown", "/stand-down", "/stand-down/commit"] {
+            let head = "POST \(path) HTTP/1.1\r\nHost: localhost:9120"
+            XCTAssertNil(decision(request(head)))
+            XCTAssertEqual(decision(request(head, ownerVerified: false))?.status, 401)
+        }
+    }
+
+    func testLoopbackWithoutAccountProofGetsOnlyPublicHealth() throws {
+        let status = request("GET /status HTTP/1.1\r\nHost: 127.0.0.1:9120", ownerVerified: false)
+        XCTAssertEqual(decision(status)?.status, 401)
+        let health = request("GET /health HTTP/1.1\r\nHost: 127.0.0.1:9120", ownerVerified: false)
+        let response = try XCTUnwrap(decision(health))
+        let body = try XCTUnwrap(response.body.flatMap { try JSONSerialization.jsonObject(with: $0) as? [String: Any] })
+        XCTAssertEqual(body["authRequired"] as? Bool, true)
+        XCTAssertNil(body["pairingToken"])
+    }
+
+    func testCodexOtelCredentialOnlyAdmitsTrustedLoopbackTracePosts() {
+        let credential = CodexOtelAuthorization.credential(pairingToken: AuthManager.shared.token)
+        let field = "\(CodexOtelAuthorization.header): \(credential)"
+        let trusted = "Host: 127.0.0.1:9120"
+        func trace(_ fields: String, method: String = "POST", path: String = "/otel/v1/traces",
+                   address: String = "127.0.0.1") -> HTTPServer.HTTPResponse? {
+            decision(request("\(method) \(path) HTTP/1.1\r\n\(trusted)\r\n\(fields)",
+                             from: address, ownerVerified: false))
+        }
+        XCTAssertNil(trace(field))
+        XCTAssertEqual(trace("")?.status, 401)
+        XCTAssertEqual(trace(field, method: "GET")?.status, 401)
+        XCTAssertEqual(trace(field, path: "/status")?.status, 401)
+        XCTAssertEqual(trace(field, address: "192.0.2.10")?.status, 401)
+        XCTAssertEqual(trace(field + "\r\nOrigin: https://untrusted.example")?.status, 401)
+    }
+
+    func testHandoverKeyIsAccountPrivateAndRemovedOnTeardown() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let key = try XCTUnwrap(LocalHandoverKey.create(port: 9120, directory: directory))
+        let file = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil).first)
+        let properties = try FileManager.default.attributesOfItem(atPath: file.path)
+        XCTAssertEqual(properties[.posixPermissions] as? Int, 0o600)
+        let proof = try String(contentsOf: file, encoding: .utf8)
+        XCTAssertTrue(key.matches(proof))
+        XCTAssertFalse(key.matches(String(repeating: "g", count: proof.count)))
+        key.remove()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
     }
 
     func testAWebPageOnThisMachineIsAnsweredAsALanPeer() throws {

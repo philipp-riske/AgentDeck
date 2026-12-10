@@ -782,7 +782,7 @@ struct LocalWorkspaceHook: Sendable {
 
     init?(request: HTTPServer.HTTPRequest, daemonPort: Int) {
         guard let pid = Int(request.headers["x-agentdeck-pid"] ?? ""), pid > 1,
-              AuthManager.shared.isLocalConnection(request.remoteIP),
+              request.peerOwnedByUser,
               request.headers["origin"] == nil,
               LocalTrust.verdict(for: request, port: daemonPort) == .trusted else { return nil }
         self.pid = pid
@@ -2286,6 +2286,14 @@ final class DaemonServer {
                                           startupTimeout: timeout)
         }
         try checkStartupActive()
+        do {
+            try await httpServer.startOwnerSocket(port: port) { [wsServer] connection in
+                Task { await wsServer.handleOwnerConnection(connection) }
+            }
+        } catch {
+            DaemonLogger.shared.error("Local handover socket unavailable")
+        }
+        try checkStartupActive()
         DaemonLogger.shared.info(posture.describe(port: port))
         // Recover before device modules start. Only the bound owner may publish.
         if recoveryDirectory == nil {
@@ -3042,7 +3050,7 @@ final class DaemonServer {
     /// (`DaemonAccessPolicyWiringTests`).
     private func handleDeviceSecurity(_ request: HTTPServer.HTTPRequest) async -> HTTPServer.HTTPResponse {
         guard let deviceSecurity else { return .json(["error": "daemon_initializing"], status: 503) }
-        let trusted = AuthManager.shared.isLocalConnection(request.remoteIP) && LocalTrust.verdict(for: request, port: Int(port)) == .trusted
+        let trusted = request.peerOwnedByUser && LocalTrust.verdict(for: request, port: Int(port)) == .trusted
         return await deviceSecurity.handle(request, trustedLocalOwner: trusted)
     }
     private func deviceSecurityStatus() -> SendableDict {
@@ -3062,7 +3070,7 @@ final class DaemonServer {
         // is answered as a network peer would be.
         let localTrust = sameMachine
             ? LocalTrust.verdict(for: request, port: Int(daemonPort)) : nil
-        let isLocal = localTrust == .trusted
+        let isLocal = request.peerOwnedByUser && localTrust == .trusted
         var tokenValid = false
         if let t = request.queryParams["token"], AuthManager.shared.validateToken(t) { tokenValid = true }
         if !tokenValid, let auth = request.headers["authorization"], auth.hasPrefix("Bearer "),
@@ -3074,16 +3082,27 @@ final class DaemonServer {
         // "authenticated" is one input, however the peer earned it. An
         // approval names a device on the network: none was ever granted to
         // a web page on this machine.
-        let authenticated = tokenValid || (!sameMachine && PairingKnockStore.shared.isApproved(
+        let otelAuthorized = request.headers[CodexOtelAuthorization.header] != nil && CodexOtelAuthorization.permits(
+            request, localTrust: localTrust == .trusted, pairingToken: AuthManager.shared.token
+        )
+        let authenticated = otelAuthorized || tokenValid || (!sameMachine && PairingKnockStore.shared.isApproved(
             ip: request.remoteIP,
             deviceId: request.headers[PairingCodeRules.DEVICE_ID_HEADER], credentialGeneration: AuthManager.shared.credentialGeneration))
         if let localTrust, localTrust != .trusted, !authenticated {
             LocalTrust.logRefusal(surface: "HTTP", verdict: localTrust, headers: request.headers)
         }
-        return httpAccessResponse(
+        if let denied = httpAccessResponse(
             method: request.method, path: request.path,
             isLocal: isLocal, tokenValid: authenticated, daemonPort: daemonPort,
-            pairingWindowOpen: pairingWindowOpen)
+            pairingWindowOpen: pairingWindowOpen) {
+            return denied
+        }
+        let localOwnerRoute = request.path.hasPrefix("/pair/")
+            || (request.method == "POST" && ["/shutdown", "/stand-down", "/stand-down/commit"].contains(request.path))
+        if localOwnerRoute && (!request.peerOwnedByUser || localTrust != .trusted) {
+            return .json(["error": "local_operator_required"], status: 403)
+        }
+        return nil
     }
 
     /// A request body as a JSON object, or empty when there is nothing usable.
@@ -3659,7 +3678,7 @@ final class DaemonServer {
         }
 
         await httpServer.post("/pair/rotate") { [weak self] request in
-            guard AuthManager.shared.isLocalConnection(request.remoteIP),
+            guard request.peerOwnedByUser,
                   LocalTrust.verdict(for: request, port: Int(daemonPort)) == .trusted else { return .json(["error": "local_operator_required"], status: 403) }
             let body = Self.jsonBody(request.body)
             guard let confirmed = body["confirm"] as? NSNumber,
@@ -3675,12 +3694,13 @@ final class DaemonServer {
                 // sockets, including the one carrying this request.
                 response.afterSend = { [weak self] in
                     Task { await self?.wsServer.reauthenticateClients(includeHTTP: true) }
+                    Task { @MainActor in CodexConfigInstaller.installIfNeeded(daemonHttpPort: Int(daemonPort)) }
                 }
                 return response
             } catch { return .json(["error": "rotation_not_confirmed_read_owner_before_retry"], status: 409) }
         }
 
-        await httpServer.get("/health") { [weak self] _ in
+        await httpServer.get("/health") { [weak self] request in
             let health = await self?.buildModuleHealth().value ?? ["state": "disconnected"]
             let state = health["state"] as? String ?? "disconnected"
             // Surface focused session's model + effort on /health so sibling
@@ -3698,14 +3718,17 @@ final class DaemonServer {
             }
             let deviceSecurityStatus = await self?.deviceSecurityStatus()
             let credentials = AuthManager.shared.credentials
+            let shareCredentials = request.peerOwnedByUser
+                && LocalTrust.verdict(for: request, port: Int(daemonPort)) == .trusted
+                && AuthManager.shared.rotationAvailable
             var payload: [String: Any] = [
                 "status": "ok", "mode": "daemon", "port": daemonPort,
                 "pid": ProcessInfo.processInfo.processIdentifier,
                 "uptime": ProcessInfo.processInfo.systemUptime,
                 "state": state,
                 "calendar": calendar.value,
-                "pairingToken": AuthManager.shared.rotationAvailable ? credentials.token as Any : NSNull(),
-                "pairingRetirement": AuthManager.shared.rotationAvailable ? credentials.retirement.json as Any : NSNull(),
+                "pairingToken": shareCredentials ? credentials.token as Any : NSNull(),
+                "pairingRetirement": shareCredentials ? credentials.retirement.json as Any : NSNull(),
                 "pairingRotation": AuthManager.shared.rotationAvailable,
                 "deviceSecurity": deviceSecurityStatus?.value ?? ["version": 1, "state": "initializing"],
                 "modules": health["modules"] as Any,
@@ -4106,6 +4129,10 @@ final class DaemonServer {
                 }
                 firmware = decoded
             } else if let path = json["firmwarePath"] as? String, !path.isEmpty {
+                guard request.peerOwnedByUser,
+                      LocalTrust.verdict(for: request, port: Int(daemonPort)) == .trusted else {
+                    return .json(["ok": false, "error": "local_operator_required"], status: 403)
+                }
                 guard let read = FileManager.default.contents(atPath: path), !read.isEmpty else {
                     // Distinctive token — the CLI retries with firmwareB64 on it.
                     return .json([
@@ -4285,7 +4312,7 @@ final class DaemonServer {
         }
         await httpServer.post("/configuration/recovery") { [weak self] request in
             guard let self else { return .json(["error": "unavailable"], status: 503) }
-            guard AuthManager.shared.isLocalConnection(request.remoteIP),
+            guard request.peerOwnedByUser,
                   LocalTrust.verdict(for: request, port: Int(daemonPort)) == .trusted else { return .json(["error": "local_operator_required"], status: 403) }
             return await self.configureRecovery(request.body)
         }
@@ -4330,7 +4357,7 @@ final class DaemonServer {
         // reading either. The body crosses as Sendable `Data`; parsing happens
         // inside the actor hop (see /hooks/* below).
         await httpServer.post(ClaudeStatuslineRules.route) { [weak self] request in
-            guard AuthManager.shared.isLocalConnection(request.remoteIP) else {
+            guard request.peerOwnedByUser else {
                 return .json(["error": "Unauthorized — same-machine only"], status: 401)
             }
             let bodyData = request.body ?? Data()

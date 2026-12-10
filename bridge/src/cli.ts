@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { fetchLocalOperator, swiftOwnerSocketPath } from './local-peer.js';
 import { registerDeviceSecurityCommands } from './device-security-cli.js';
 import { registerDotCommands } from './dot-cli.js';
 import { APME_RETENTION } from './apme/retention-policy.generated.js';
@@ -211,6 +212,7 @@ function postJsonWithTimeout<T>(urlString: string, body: unknown, timeoutMs: num
     const url = new URL(urlString);
     const req = request({
       hostname: url.hostname,
+      socketPath: url.hostname === '127.0.0.1' ? swiftOwnerSocketPath(Number(url.port)) : undefined,
       port: url.port,
       path: `${url.pathname}${url.search}`,
       method: 'POST',
@@ -1064,7 +1066,7 @@ program
   .option('--no-adb', 'Accepted for compatibility; ADB reverse is daemon-owned')
   .option('--no-postit', 'Disable terminal tab title updates')
   .option('--wake-word', 'Enable wake word voice assistant ("오픈클로")')
-  .option('--remote-daemon', 'Opt in to attaching this session to a daemon on another machine (gates --daemon-host and mDNS discovery)')
+  .option('--remote-daemon', 'Opt in to attaching this session to the hub named by --daemon-host')
   .option('--daemon-host <host>', 'Explicit remote daemon endpoint (host or host:port); requires --remote-daemon')
   .option('--daemon-token <token>', 'Pairing token of the remote hub (~/.agentdeck/auth-token there); or set AGENTDECK_DAEMON_TOKEN')
   .option('--no-env-args', 'Ignore AGENTDECK_COMMANDER_ARGS and AGENTDECK_<AGENT>_ARGS for this invocation')
@@ -1099,7 +1101,7 @@ program
   .option('--no-adb', 'Accepted for compatibility; ADB reverse is daemon-owned')
   .option('--no-postit', 'Disable terminal tab title updates')
   .option('--no-codex-hooks', 'Skip ~/.codex/config.toml hook install (terminal UI only; lifecycle monitoring is unavailable)')
-  .option('--remote-daemon', 'Opt in to attaching this session to a daemon on another machine (gates --daemon-host and mDNS discovery)')
+  .option('--remote-daemon', 'Opt in to attaching this session to the hub named by --daemon-host')
   .option('--daemon-host <host>', 'Explicit remote daemon endpoint (host or host:port); requires --remote-daemon')
   .option('--daemon-token <token>', 'Pairing token of the remote hub (~/.agentdeck/auth-token there); or set AGENTDECK_DAEMON_TOKEN')
   .option('--no-env-args', 'Ignore AGENTDECK_COMMANDER_ARGS and AGENTDECK_<AGENT>_ARGS for this invocation')
@@ -1153,7 +1155,7 @@ program
   .option('--no-adb', 'Accepted for compatibility; ADB reverse is daemon-owned')
   .option('--no-postit', 'Disable terminal tab title updates')
   .option('--no-opencode-hooks', 'Skip OpenCode observer plugin install')
-  .option('--remote-daemon', 'Opt in to attaching this session to a daemon on another machine (gates --daemon-host and mDNS discovery)')
+  .option('--remote-daemon', 'Opt in to attaching this session to the hub named by --daemon-host')
   .option('--daemon-host <host>', 'Explicit remote daemon endpoint (host or host:port); requires --remote-daemon')
   .option('--daemon-token <token>', 'Pairing token of the remote hub (~/.agentdeck/auth-token there); or set AGENTDECK_DAEMON_TOKEN')
   .option('--no-env-args', 'Ignore AGENTDECK_COMMANDER_ARGS and AGENTDECK_<AGENT>_ARGS for this invocation')
@@ -1202,7 +1204,7 @@ program
   .option('-p, --port <port>', 'Bridge server port', String(BRIDGE_WS_PORT))
   .option('-d, --debug', 'Enable debug logging')
   .option('--local', 'Disable all device modules')
-  .option('--remote-daemon', 'Opt in to attaching this session to a daemon on another machine (gates --daemon-host and mDNS discovery)')
+  .option('--remote-daemon', 'Opt in to attaching this session to the hub named by --daemon-host')
   .option('--daemon-host <host>', 'Explicit remote daemon endpoint (host or host:port); requires --remote-daemon')
   .option('--daemon-token <token>', 'Pairing token of the remote hub (~/.agentdeck/auth-token there); or set AGENTDECK_DAEMON_TOKEN')
   // Commander-layer half only: monitor spawns no agent command to weave into.
@@ -3242,7 +3244,6 @@ program
       ? opts.adopt
       : (typeof opts.adopt === 'string' ? [opts.adopt] : []);
 
-    const daemon = `http://127.0.0.1:${port}`;
     // A pairing window against a loopback-only daemon can never be redeemed:
     // the peer it is meant for cannot open a socket to this host at all.
     await warnIfLoopbackPosture(port);
@@ -3255,7 +3256,7 @@ program
 
     let opened: { code: string; expiresAt: number; redemptions: number; adoptEsp32Ips?: string[] };
     try {
-      const res = await fetch(`${daemon}/pair/open`, {
+      const res = await fetchLocalOperator(port, '/pair/open', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ttlMs, redemptions, adoptEsp32Ips }),
@@ -3295,7 +3296,7 @@ program
       await new Promise((r) => setTimeout(r, 1000));
       let status: Status;
       try {
-        const res = await fetch(`${daemon}/pair/status`, { signal: AbortSignal.timeout(2000) });
+        const res = await fetchLocalOperator(port, '/pair/status', { signal: AbortSignal.timeout(2000) });
         status = await res.json() as Status;
       } catch {
         console.error('Lost contact with the daemon — the pairing window is no longer being watched.');

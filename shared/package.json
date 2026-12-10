@@ -1,6 +1,6 @@
 {
   "name": "@agentdeck/shared",
-  "version": "2.3.2",
+  "version": "2.3.3",
   "engines": {
     "node": "22.x || 24.x || 26.x"
   },
@@ -34,6 +34,10 @@
     "./reveal-session": {
       "types": "./dist/reveal-session.d.ts",
       "import": "./dist/reveal-session.js"
+    },
+    "./mac-owner-socket": {
+      "types": "./dist/mac-owner-socket.d.ts",
+      "import": "./dist/mac-owner-socket.js"
     },
     "./states": {
       "types": "./dist/states.d.ts",
