@@ -45,6 +45,33 @@ bumped, superseded by 1.0.17, and never published, so it exists only in git.
 
 ## Unreleased
 
+- OpenClaw approvals can now be answered on the Mac island, the Mac and iOS Dashboard, Control Tower and Android. Each shows what the command runs in plain words, the full command and why approval is needed.
+- An OpenClaw approval stays on screen until OpenClaw itself drops it. Another turn ending no longer hides it.
+
+- On Mac, right-click the session island header to open Control Tower, the
+  Dashboard or Settings, or to hide the island. Quota icons stay visible on
+  narrow displays, and the Antigravity icon now uses its full-color artwork.
+
+- Add a read-only `agentdeck task verify-ci` command for a named GitHub Actions
+  job and step on a specified commit and run attempt. It never closes the task.
+
+- OpenCode 2.x observed turns now keep success, failure, and interruption
+  distinct in the Node and Mac timelines. Older observer stops are recorded
+  without claiming success. These are execution outcomes, not task verification.
+
+## 2026-12-11 — Apple 2.3.1 (macOS)
+
+- The built-in daemon verifies the macOS account behind local control requests and keeps Codex lifecycle hooks and supported deck plugins connected.
+- If Codex asks to review the updated AgentDeck hooks, open `/hooks` in the Codex CLI and review the AgentDeck entries to resume session updates.
+
+## 2026-12-11 — Stream Deck 2.3.1
+
+- The Stream Deck plugin can connect to the secured local daemon in AgentDeck for Mac 2.3.1, so session updates and supported controls keep working when the Mac app runs on its own.
+
+## 2026-12-11 — Ulanzi 2.3.1
+
+- The Ulanzi Studio plugin can connect to the secured local daemon in AgentDeck for Mac 2.3.1. The update also includes the 2.3.0 LCD keypad improvements for supported Ulanzi decks.
+
 ## 2026-12-10 — npm 2.3.3
 
 - Windows validates the operating-system account behind a loopback connection before granting local operator access.
