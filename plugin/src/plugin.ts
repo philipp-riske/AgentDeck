@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { canRevealSession, revealSession } from './system/reveal-session.js';
 import { hasControllerAnswer, hasControllerInput } from '@agentdeck/shared';
 import { captureRuntimeIdentity, writeRuntimeIdentity } from './runtime-identity.js';
@@ -9,7 +10,6 @@ import {
   ConnectionEvent,
   UserPromptEvent,
   State,
-  PermissionMode,
   OPENCLAW_GATEWAY_PORT,
   type AgentType,
   type DeckSlotConfig,
@@ -81,8 +81,8 @@ import {
   refreshSessionSlots,
 } from './actions/session-slot-button.js';
 import { isDisplayDimmed, setDisplayDimmed, dimActionIfNeeded } from './display-dim.js';
-import { FocusedDetailState, permissionCommandForDetail, type FocusedDetailSnapshot } from './focused-detail-state.js';
-import { voiceCommandForAction, type SessionSetting } from '@agentdeck/shared';
+import { FocusedDetailState, permissionCommandForDetail } from './focused-detail-state.js';
+import { voiceCommandForAction } from '@agentdeck/shared';
 
 let runtimeIdentity: ReturnType<typeof captureRuntimeIdentity> | undefined;
 try { runtimeIdentity = captureRuntimeIdentity(import.meta.url); }
@@ -90,42 +90,34 @@ catch (error) { console.warn('Plugin build identity unavailable', error); }
 
 // ---- Shared state ----
 let currentState = State.DISCONNECTED;
-let currentMode = PermissionMode.DEFAULT;
-let currentOptions: import('@agentdeck/shared').PromptOption[] = [];
-/** Question `currentOptions` belongs to — a change invalidates them. Paired
- *  with the session it came from: two sessions can be awaiting at once, and
- *  the same question text from a different one is still a different prompt. */
-let currentQuestion: string | undefined;
-let currentOptionsSessionId: string | undefined;
 let proxiedAgentType: AgentType | null = null;
 
 const focusedDetailState = new FocusedDetailState();
-
-function renderFocusedDetail(snapshot: FocusedDetailSnapshot): void {
-  updateDetailViewState(
-    snapshot.state,
-    snapshot.options,
-    snapshot.tool,
-    snapshot.toolInput,
-    snapshot.question,
-    snapshot.modelName,
-    snapshot.mode,
-    snapshot.effortLevel,
-    snapshot.suggestedPrompt,
-  );
-}
 
 function primeDetailViewFromSession(session?: SessionInfo): void {
   if (!session) {
     focusedDetailState.clear();
     return;
   }
-  renderFocusedDetail(focusedDetailState.prime(session));
+  updateDetailViewState(focusedDetailState.prime(session));
 }
 
 function sendFocusedSessionCommand(command: { type: string; [key: string]: unknown }): void {
   const focused = getFocusedSession();
   const detail = focusedDetailState.snapshot;
+  if (command.type === 'select_option' && (focused?.promptInstanceId || detail?.promptInstanceId)) {
+    if (focused?.liveAnswerable && focused.promptInstanceId && detail?.sessionId === focused.id
+      && detail.promptInstanceId === focused.promptInstanceId && focused.question
+      && command.question === focused.question && detail.question === focused.question
+      && typeof command.index === 'number' && focused.options?.some(o => o.index === command.index)) {
+      const decisionId = randomUUID();
+      if (!getSessionSlotManager().beginDecision(focused, decisionId)) return;
+      refreshSessionSlots();
+      connMgr.send({ type: 'prompt_decision', sessionId: focused.id, promptInstanceId: focused.promptInstanceId,
+        decisionId, question: focused.question, index: command.index });
+    }
+    return;
+  }
   if (command.type === 'select_option' && (focused?.requestId?.startsWith('ocperm:') || detail?.requestId?.startsWith('ocperm:'))) {
     const decision = permissionCommandForDetail(focused, detail, command.index, command.question);
     if (decision) connMgr.send(decision as any);
@@ -339,43 +331,18 @@ connMgr.on('state_update', (ev: StateUpdateEvent) => {
   dlog('Plugin', `state_update: ${ev.state} mode=${ev.permissionMode} tool=${ev.currentTool || '-'} project=${ev.projectName || '-'} opts=${ev.options?.length ?? '-'} nav=${ev.navigable ?? '-'}`);
 
   currentState = ev.state;
-  currentMode = ev.permissionMode;
 
   // Track proxied agent type from daemon (state_update.agentType overrides connection-level detection)
   if (ev.agentType === 'openclaw' || ev.agentType === 'claude-code' || ev.agentType === 'codex-cli' || ev.agentType === 'codex-app' || ev.agentType === 'opencode' || ev.agentType === 'antigravity' || ev.agentType === 'kiro-cli' || ev.agentType === 'kiro-ide' || ev.agentType === 'hermes') {
     proxiedAgentType = ev.agentType;
   }
 
-  // Use options from state_update atomically (avoids race with separate prompt_options)
-  if (ev.options && ev.options.length > 0) {
-    currentOptions = ev.options;
-  } else if (
-    ev.state !== State.AWAITING_OPTION &&
-    ev.state !== State.AWAITING_PERMISSION &&
-    ev.state !== State.AWAITING_DIFF
-  ) {
-    currentOptions = [];
-  } else if (
-    ev.question
-    && (ev.question !== currentQuestion || (ev.focusedSessionId || ev.sessionId) !== currentOptionsSessionId)
-  ) {
-    // Still awaiting, but this is a DIFFERENT question with no options of its
-    // own — the previous list belongs to the question just answered, and its
-    // indices mean something else now. A multi-question AskUserQuestion moves
-    // between questions without ever passing through a non-awaiting state, so
-    // the branch above never runs to clear them.
-    currentOptions = [];
-  }
-  currentQuestion = ev.question ?? currentQuestion;
-  currentOptionsSessionId = ev.focusedSessionId || ev.sessionId || currentOptionsSessionId;
-
-  // Keypad detail state is session-owned. Never render it from the plugin's
-  // global caches: those intentionally follow the latest daemon/agent event.
+  // Only the focused session owns keypad prompts.
   if (isInDetailView()) {
     const focused = getFocusedSession();
     const detail = focused ? focusedDetailState.applyState(ev, focused) : null;
     if (detail) {
-      renderFocusedDetail(detail);
+      updateDetailViewState(detail);
     } else if (focused) {
       dlog('Plugin', `drop detail state_update source=${ev.focusedSessionId || ev.sessionId || '-'} focused=${focused.id}`);
     }
@@ -385,13 +352,12 @@ connMgr.on('state_update', (ev: StateUpdateEvent) => {
 });
 
 connMgr.on('prompt_options', (ev: PromptOptionsEvent) => {
-  dlog('Plugin', `prompt_options: source=${ev.focusedSessionId || ev.sessionId || '-'} type=${ev.promptType} count=${ev.options.length} q=${ev.question ? `"${ev.question.slice(0, 40)}"` : '-'}`);
-  currentOptions = ev.options;
+  dlog('Plugin', `prompt_options: source=${ev.focusedSessionId || ev.sessionId || '-'} type=${ev.promptType} count=${ev.options.length}`);
   if (isInDetailView()) {
     const focused = getFocusedSession();
     const detail = focused ? focusedDetailState.applyOptions(ev, focused) : null;
     if (detail) {
-      renderFocusedDetail(detail);
+      updateDetailViewState(detail);
     } else if (focused) {
       dlog('Plugin', `drop prompt_options source=${ev.focusedSessionId || ev.sessionId || '-'} focused=${focused.id}`);
     }
@@ -442,7 +408,6 @@ connMgr.on('connection', (ev: ConnectionEvent) => {
     getSessionSlotManager().revealStatus = undefined;
     focusedDetailState.clear();
     currentState = State.DISCONNECTED;
-    currentOptions = [];
     broadcastStateUpdate();
   }
   // 'connected' case: state_update (sent before connection event) already
@@ -450,6 +415,10 @@ connMgr.on('connection', (ev: ConnectionEvent) => {
 });
 
 // ---- v4 Session Slot: sessions_list → slot assignment ----
+connMgr.on('prompt_decision_result', (ev: import('@agentdeck/shared').PromptDecisionResultEvent) => {
+  if (getSessionSlotManager().receiveDecision(ev)) refreshSessionSlots();
+});
+
 connMgr.on('sessions_list', (ev: import('@agentdeck/shared').SessionsListEvent) => {
   dlog('Plugin', `sessions_list: ${ev.sessions.length} sessions`);
   updateSessionSlotSessions(ev.sessions, ev.dot);
@@ -475,7 +444,7 @@ connMgr.on('sessions_list', (ev: import('@agentdeck/shared').SessionsListEvent) 
     const snapshot = focusedDetailState.snapshot;
     // Legacy folded rows can replace a selected thread id. Observed sessions have
     // no focused bridge relay, so their sessions_list row is always canonical.
-    if (focused && (snapshot?.sessionId !== focused.id || focused.controlMode === 'observed')) {
+    if (focused && (snapshot?.sessionId !== focused.id || focused.controlMode === 'observed' || focused.promptInstanceId || snapshot?.promptInstanceId)) {
       primeDetailViewFromSession(focused);
     }
   } else {
@@ -613,7 +582,6 @@ connMgr.on('disconnected', () => {
   setEncoderDaemonConnected(false);
   proxiedAgentType = null;
   currentState = State.DISCONNECTED;
-  currentOptions = [];
   broadcastStateUpdate();
   pushConnectionStatusToPi();
 });
@@ -622,7 +590,7 @@ function broadcastStateUpdate(): void {
   // Skip rendering while display is dimmed (Mac display asleep)
   if (isDisplayDimmed()) return;
 
-  dlog('Plugin', `broadcast: state=${currentState} mode=${currentMode} opts=${currentOptions.length}`);
+  dlog('Plugin', `broadcast: state=${currentState}`);
 
   // Phase 2 SD+ encoder roles are fixed: E1 utility, E2 Claude usage, E3 Codex
   // usage, E4 launcher. None get commandeered for AWAITING anymore — option /

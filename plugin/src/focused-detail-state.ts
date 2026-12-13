@@ -16,10 +16,10 @@ export interface FocusedDetailSnapshot {
   toolInput?: string;
   question?: string;
   requestId?: string;
+  promptInstanceId?: string;
   modelName?: string;
   mode?: string;
   effortLevel?: string;
-  suggestedPrompt?: string;
 }
 
 /** Exported so the slot manager seeds its own detail cache identically. */
@@ -74,6 +74,7 @@ export class FocusedDetailState {
       tool: session.currentTool ?? session.currentTask,
       question: session.question,
       requestId: session.requestId,
+      promptInstanceId: session.promptInstanceId,
       modelName: session.modelName,
       mode: session.permissionMode,
       effortLevel: session.effortLevel,
@@ -95,7 +96,7 @@ export class FocusedDetailState {
     // above and, applied as a replacement, blanks the live question and its
     // options off the deck. Re-seed from the row instead, which is per-session
     // by construction.
-    if (focused.controlMode === 'observed') {
+    if (focused.controlMode === 'observed' || focused.promptInstanceId) {
       return this.prime(focused);
     }
 
@@ -111,7 +112,6 @@ export class FocusedDetailState {
       modelName: ev.modelName ?? focused.modelName,
       mode: ev.permissionMode ?? focused.permissionMode,
       effortLevel: ev.effortLevel ?? focused.effortLevel,
-      suggestedPrompt: ev.state === State.IDLE ? ev.suggestedPrompt : undefined,
     };
     return this.current;
   }
@@ -120,6 +120,7 @@ export class FocusedDetailState {
     // prompt_options is backward compatibility only. It is actionable in a
     // detail view solely when the daemon correlated it to the selected session.
     if (eventSessionId(ev) !== focused.id) return null;
+    if (focused.promptInstanceId) return this.prime(focused);
     const base = this.current?.sessionId === focused.id
       ? this.current
       : this.prime(focused);

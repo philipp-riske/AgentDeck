@@ -6,6 +6,17 @@ import XCTest
 
 final class NotchSessionTests: XCTestCase {
     @MainActor
+    func testIslandProbeRequiresDirectSuccessAtTheRequestedURL() throws {
+        let url = try XCTUnwrap(URL(string: "http://127.0.0.1:18789/chat"))
+        func response(_ target: URL, _ status: Int) throws -> HTTPURLResponse {
+            try XCTUnwrap(HTTPURLResponse(url: target, statusCode: status, httpVersion: nil, headerFields: nil))
+        }
+        XCTAssertTrue(WebReachability.accepts(try response(url, 200), for: url))
+        XCTAssertFalse(WebReachability.accepts(try response(url, 302), for: url))
+        XCTAssertFalse(WebReachability.accepts(try response(url.appendingPathComponent("other"), 200), for: url))
+    }
+
+    @MainActor
     func testIslandSettingsMigrateAndRememberDisplay() throws {
         let suite = "island-" + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -19,6 +30,15 @@ final class NotchSessionTests: XCTestCase {
         defaults.set(true, forKey: "prefs.showNotchSummary")
         let prefs = load()
         XCTAssertEqual(prefs.islandMode, .automatic)
+        XCTAssertEqual(prefs.islandShortcut, .off)
+        prefs.islandShortcut = .commandOptionI
+        XCTAssertEqual(load().islandShortcut, .commandOptionI)
+        XCTAssertFalse(prefs.islandPresentationMode)
+        XCTAssertFalse(prefs.islandSummaryOnly)
+        prefs.islandSummaryOnly = true
+        prefs.islandPresentationMode = true
+        XCTAssertTrue(load().islandPresentationMode)
+        XCTAssertTrue(load().islandSummaryOnly)
         prefs.islandMode = .always
         prefs.islandDisplayID = "desk"
         XCTAssertEqual(load().islandMode, .always)
@@ -178,6 +198,209 @@ final class NotchSessionTests: XCTestCase {
         return row
     }
 
+    func testEveryAgentSupportsInspectionWithoutRequiringControls() throws {
+        let now = Date()
+        let types = ["claude-code", "codex-cli", "codex-app", "openclaw", "opencode", "hermes",
+                     "antigravity", "kiro-cli", "kiro-ide", "monitor"]
+        let rows = types.map { type in
+            SessionInfo(id: "session-" + type, port: 0, projectName: "Shared", agentType: type,
+                        state: "awaiting_option", question: "Which file?", options: [PromptOption(index: 0, label: "First")],
+                        controlMode: "observed", liveAnswerable: false, controllerInput: false)
+        }
+        let snapshot = AttentionSessionSnapshot(endpoint: "local", sessions: rows, receivedAt: now)
+        let roster = try XCTUnwrap(NotchSessionRoster(snapshot: snapshot, at: now))
+        XCTAssertEqual(roster.waiting, types.count)
+        XCTAssertEqual(Set(rows.map(roster.distinctTitle)).count, types.count)
+        for item in try snapshot.items(waitingOnly: true, at: now) {
+            XCTAssertEqual(try snapshot.resolve(item.reference, at: now), "session-" + item.agentType)
+        }
+        for var row in rows {
+            XCTAssertNil(IslandPrompt(row, in: roster))
+            var tracker = NotchAlertTracker()
+            XCTAssertNil(tracker.observe(notchRoster([row], at: now), at: now))
+            row.question = "Which folder?"
+            let next = notchRoster([row], at: now + 1)
+            let alert = try XCTUnwrap(tracker.observe(next, at: now + 1))
+            XCTAssertEqual(alert.detail, row.question)
+            XCTAssertNil(alert.prompt)
+            XCTAssertTrue(alert.stillHolds(in: next))
+            XCTAssertFalse(alert.stillHolds(in: roster))
+            XCTAssertNil(tracker.observe(next, at: now + 2))
+        }
+    }
+
+    func testIdenticalQuestionsAndLateReceipts() throws {
+        let now = Date()
+        var row = openClawApproval()
+        row.promptInstanceId = "group1"
+        func snapshot(_ generation: UInt64 = 1) -> AttentionSessionSnapshot {
+            .init(endpoint: "local", sessions: [row], receivedAt: now, generation: generation)
+        }
+        let roster = try XCTUnwrap(NotchSessionRoster(snapshot: snapshot(), at: now))
+        let first = try XCTUnwrap(IslandPrompt(row, in: roster))
+        var locks = IslandDecisions()
+        XCTAssertNotNil(locks.begin(first, index: 0, snapshot: snapshot(), decisionID: "d", now: now))
+        let result = PromptDecisionResult(sessionId: row.id, promptInstanceId: "group1", decisionId: "d", status: .recorded)
+        locks.receive(result, in: NotchSessionRoster(snapshot: snapshot(2), at: now))
+        XCTAssertTrue(locks.message(first, at: now).contains("Waiting"))
+        locks.receive(result, in: roster)
+        XCTAssertTrue(locks.message(first, at: now).contains("recorded"))
+        row.promptInstanceId = "group2"
+        let next = try XCTUnwrap(NotchSessionRoster(snapshot: snapshot(), at: now))
+        XCTAssertNil(first.resolve(in: next))
+        let second = try XCTUnwrap(IslandPrompt(row, in: next))
+        XCTAssertNotNil(locks.begin(second, index: 1, snapshot: snapshot(), decisionID: "e", now: now))
+        locks.receive(result, in: next)
+        XCTAssertTrue(locks.message(second, at: now.addingTimeInterval(6)).contains("unconfirmed"))
+    }
+
+    func testDecisionHistoryConsumesOnceAndRejectsRebinding() {
+        var history = DaemonServer.DecisionHistory()
+        XCTAssertEqual(history.decide(id: "a", binding: Data([1])) { .recorded }, .recorded)
+        XCTAssertEqual(history.decide(id: "a", binding: Data([1])) { XCTFail(); return .expired }, .recorded)
+        XCTAssertEqual(history.decide(id: "a", binding: Data([2])) { XCTFail(); return .recorded }, .rejected)
+    }
+
+    func testIslandDecisionRechecksTheExactQuestionAndConnection() throws {
+        let now = Date()
+        let row = openClawApproval()
+        func snapshot(_ session: SessionInfo, generation: UInt64 = 1) -> AttentionSessionSnapshot {
+            AttentionSessionSnapshot(endpoint: "local", sessions: [session], receivedAt: now, generation: generation)
+        }
+        let roster = try XCTUnwrap(NotchSessionRoster(snapshot: snapshot(row), at: now))
+        let prompt = try XCTUnwrap(IslandPrompt(row, in: roster))
+        var decisions = IslandDecisions()
+        var changed = row
+        changed.options?.reverse()
+        XCTAssertNil(decisions.begin(prompt, index: 0, snapshot: snapshot(changed), now: now))
+        changed = row
+        changed.requestId = "new"
+        XCTAssertNil(decisions.begin(prompt, index: 0, snapshot: snapshot(changed), now: now))
+        XCTAssertNil(decisions.begin(prompt, index: 0, snapshot: snapshot(row, generation: 2), now: now))
+        XCTAssertNil(decisions.begin(prompt, index: 0, snapshot: snapshot(openClawApproval("new")), now: now))
+        XCTAssertNil(decisions.begin(prompt, index: 0, snapshot: snapshot(openClawApproval(live: false)), now: now))
+        XCTAssertNil(decisions.begin(prompt, index: 9, snapshot: snapshot(row), now: now))
+        XCTAssertNil(decisions.begin(prompt, index: 0, snapshot: snapshot(row), now: now.addingTimeInterval(20)))
+        XCTAssertEqual(decisions.begin(prompt, index: 0, snapshot: snapshot(row), now: now)?.id, row.id)
+        decisions.reconcile(nil)
+        XCTAssertNil(decisions.begin(prompt, index: 1, snapshot: snapshot(row), now: now.addingTimeInterval(6)))
+        XCTAssertEqual(decisions.sentAt(prompt), now)
+        let newRoster = try XCTUnwrap(NotchSessionRoster(snapshot: snapshot(changed), at: now))
+        decisions.reconcile(newRoster)
+        let newPrompt = try XCTUnwrap(IslandPrompt(changed, in: newRoster))
+        XCTAssertNotNil(decisions.begin(newPrompt, index: 1, snapshot: snapshot(changed), now: now))
+    }
+
+    func testSecondRequestKeepsTheFirstTargetAndUsesOneCard() throws {
+        let now = Date()
+        let first = openClawApproval()
+        var other = SessionInfo(id: "other", port: 0, projectName: "A", state: "awaiting_option")
+        other.liveAnswerable = true
+        other.question = first.question
+        other.options = first.options
+        let snapshot = AttentionSessionSnapshot(endpoint: "local", sessions: [first, other], receivedAt: now)
+        let roster = try XCTUnwrap(NotchSessionRoster(snapshot: snapshot, at: now))
+        let selected = try XCTUnwrap(IslandPrompt(first, in: roster))
+        XCTAssertEqual(roster.waiting, 2)
+        XCTAssertEqual(roster.rows.first?.id, other.id)
+        XCTAssertEqual(NotchContentMetrics(roster: roster, quota: NotchQuotaSummary(state: DashboardState())).answerRows, 1)
+        var decisions = IslandDecisions()
+        XCTAssertEqual(decisions.begin(selected, index: 0, snapshot: snapshot, now: now)?.id, first.id)
+        XCTAssertNotNil(decisions.begin(try XCTUnwrap(IslandPrompt(other, in: roster)), index: 0, snapshot: snapshot, now: now))
+    }
+
+    func testPromptReplacementAnnouncesOnceAndHandoffIsABaseline() throws {
+        let now = Date()
+        func roster(_ command: String, generation: UInt64 = 0) throws -> NotchSessionRoster {
+            try XCTUnwrap(NotchSessionRoster(snapshot: AttentionSessionSnapshot(
+                endpoint: "local", sessions: [openClawApproval(command)], receivedAt: now,
+                generation: generation), at: now))
+        }
+        var tracker = NotchAlertTracker()
+        XCTAssertNil(tracker.observe(try roster("first")))
+        let replacement = try XCTUnwrap(tracker.observe(try roster("second")))
+        XCTAssertEqual(replacement.answers, "second")
+        XCTAssertNil(tracker.observe(try roster("second")))
+        XCTAssertNil(tracker.observe(try roster("third", generation: 1)))
+        XCTAssertFalse(replacement.stillHolds(in: try roster("second", generation: 1)))
+    }
+
+    func testKeyboardRequiresAnExplicitChoiceAndTracksTheSessionAcrossReordering() throws {
+        let now = Date()
+        let row = openClawApproval()
+        let first = SessionInfo(id: "a", port: 0, projectName: "A", state: "awaiting_option")
+        func roster(_ rows: [SessionInfo]) throws -> NotchSessionRoster {
+            try XCTUnwrap(NotchSessionRoster(snapshot: AttentionSessionSnapshot(
+                endpoint: "local", sessions: rows, receivedAt: now), at: now))
+        }
+        let original = try roster([row])
+        let reordered = try roster([first, row])
+        let prompt = try XCTUnwrap(IslandPrompt(row, in: original))
+        let decisions = IslandDecisions()
+        var cursor = IslandKeyboard()
+        XCTAssertEqual(cursor.handle(.number(1), roster: original, decisions: decisions), .none)
+        XCTAssertEqual(cursor.handle(.space, roster: original, decisions: decisions), .none)
+        XCTAssertEqual(cursor.handle(.tab(backward: false), roster: original, decisions: decisions), .none)
+        XCTAssertEqual(cursor.handle(.space, roster: reordered, decisions: decisions), .answer(prompt, 0))
+        XCTAssertEqual(cursor.handle(.space, roster: reordered, decisions: decisions), .none)
+        XCTAssertEqual(cursor.handle(.tab(backward: true), roster: reordered, decisions: decisions), .none)
+        XCTAssertEqual(cursor.choice, 1)
+        XCTAssertEqual(cursor.handle(.move(-1), roster: reordered, decisions: decisions), .none)
+        XCTAssertNil(cursor.choice)
+        XCTAssertEqual(cursor.reference?.sessionID, first.id)
+        XCTAssertEqual(cursor.handle(.space, roster: reordered, decisions: decisions), .none)
+        XCTAssertEqual(cursor.handle(.number(2), roster: reordered, decisions: decisions), .none)
+        XCTAssertEqual(cursor.handle(.enter, roster: reordered, decisions: decisions), .open(prompt.reference))
+        XCTAssertEqual(cursor.handle(.escape, roster: nil, decisions: decisions), .dismiss)
+    }
+
+    func testKeyboardCannotAnswerAfterReplacementHandoffOrTimeout() throws {
+        let now = Date()
+        let row = openClawApproval()
+        let snapshot = AttentionSessionSnapshot(endpoint: "local", sessions: [row], receivedAt: now)
+        let roster = try XCTUnwrap(NotchSessionRoster(snapshot: snapshot, at: now))
+        let prompt = try XCTUnwrap(IslandPrompt(row, in: roster))
+        var decisions = IslandDecisions()
+        var armed = IslandKeyboard()
+        armed.select(row, in: roster)
+        XCTAssertEqual(armed.handle(.tab(backward: false), roster: roster, decisions: decisions), .none)
+        let replaced = AttentionSessionSnapshot(endpoint: "local", sessions: [openClawApproval("different")], receivedAt: now)
+        var handoff = snapshot
+        handoff.generation += 1
+        for changed in [NotchSessionRoster(snapshot: replaced, at: now), NotchSessionRoster(snapshot: handoff, at: now), nil] {
+            var cursor = armed
+            XCTAssertEqual(cursor.handle(.space, roster: changed, decisions: decisions), .none)
+            XCTAssertNil(cursor.choice)
+        }
+        XCTAssertNotNil(decisions.begin(prompt, index: 1, snapshot: snapshot, now: now))
+        XCTAssertEqual(armed.handle(.space, roster: roster, decisions: decisions), .none)
+    }
+
+    @MainActor
+    func testIslandWindowOnlyAcceptsKeysOnExplicitRequest() throws {
+        let window = NotchIslandWindow(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                                       backing: .buffered, defer: true)
+        XCTAssertFalse(window.canBecomeMain)
+        XCTAssertFalse(window.canBecomeKey)
+        window.allowsKey = true
+        XCTAssertTrue(window.canBecomeKey)
+        window.allowsKey = false
+        XCTAssertFalse(window.canBecomeKey)
+
+        func key(_ c: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags = []) throws -> IslandKeyboard.Key? {
+            let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+                timestamp: 1, windowNumber: 0, context: nil, characters: c, charactersIgnoringModifiers: c,
+                isARepeat: false, keyCode: code))
+            return IslandKeyboard.Key(event: event)
+        }
+        XCTAssertNil(try key("y", 16))
+        XCTAssertNil(try key("n", 45))
+        XCTAssertNil(try key(" ", 49, .command))
+        XCTAssertEqual(try key(" ", 49), .space)
+        XCTAssertEqual(try key("\t", 48, .shift), .tab(backward: true))
+        XCTAssertEqual(try key("3", 20), .number(3))
+    }
+
     func testManagedGatewayApprovalOffersItsOwnButtons() {
         XCTAssertEqual(AttentionAnswer.rowOptions(openClawApproval())?.map(\.label), ["Allow once", "Deny"])
         XCTAssertEqual(AttentionAnswer.quickOptions(openClawApproval()).count, 2)
@@ -243,6 +466,13 @@ final class NotchSessionTests: XCTestCase {
         XCTAssertNil(tracker.observe(roster(idle, at: 70), at: start + 70), "a row that only went quiet did not finish")
         XCTAssertNil(tracker.observe(roster(idle, at: 71), turns: turn(41, 71, "Interrupted · 30s"), at: start + 71))
         XCTAssertNil(tracker.observe(roster(idle, at: 72), turns: turn(42, 72, "Failed · 30s"), at: start + 72))
+        let failure = turn(73, 74, "Execution failed · 1s")
+        XCTAssertEqual(tracker.observe(roster(idle, at: 74), turns: failure, at: start + 74)?.kind, .failed)
+        XCTAssertNil(tracker.observe(roster(idle, at: 75), turns: failure, at: start + 75))
+        let partial = notchTurns([("b", .chatEnd, "Execution failed · 1s", 74, 73),
+                                  ("b", .chatResponse, "partial", 74, 73)], start)
+        XCTAssertEqual(partial["b"]?.failed, true)
+        XCTAssertEqual(partial["b"]?.finished, false)
         let done = try XCTUnwrap(tracker.observe(roster(idle, at: 110), turns: turn(80, 110), at: start + 110))
         XCTAssertEqual(done.kind, .finished)
         XCTAssertEqual(done.title, "B")
@@ -463,17 +693,18 @@ final class NotchSessionTests: XCTestCase {
             let response = await http.route(request)
             XCTAssertEqual(response.status, 200)
             for _ in 0..<100 {
-                if (daemon.localOriginForSession(id) != nil) == (event == "SessionStart") { break }
+                if (await daemon.localOriginForSession(id) != nil) == (event == "SessionStart") { break }
                 try await Task.sleep(for: .milliseconds(20))
             }
             if event == "SessionStart" {
-                guard case .host(let host, _) = daemon.localOriginForSession(id) else {
+                guard case .host(let host, _) = await daemon.localOriginForSession(id) else {
                     return XCTFail("Missing local Swift origin")
                 }
                 XCTAssertEqual(host.identity.pid, getpid())
                 XCTAssertEqual(host.iTermSessionID, terminal)
             } else {
-                XCTAssertNil(daemon.localOriginForSession(id))
+                let origin = await daemon.localOriginForSession(id)
+                XCTAssertNil(origin)
             }
         }
     }
@@ -505,6 +736,39 @@ final class NotchSessionTests: XCTestCase {
         XCTAssertNil(current.checked(for: id + "x"))
         XCTAssertNil(response(1).checked(for: id))
         XCTAssertNil(response(Int64.max).checked(for: id))
+    }
+
+    /// The app builds web links from daemon facts, only for the rows that have one.
+    func testWebOriginIsBuiltByTheAppForGatewayAndHermesRows() throws {
+        func response(_ id: String, gateway: String? = nil, key: String? = nil, hermes: Bool? = nil) -> IslandOrigin? {
+            var value = IslandOriginResponse(id: id, codexThread: nil, pid: nil, observedAt: nil,
+                                             iTermSessionID: nil, claudeChat: nil)
+            value.openClawGateway = gateway
+            value.openClawSessionKey = key
+            value.hermesDashboard = hermes
+            return value.checked(for: id)
+        }
+        guard case .web(let gateway, let probe)? = response("openclaw-gateway", gateway: "ws://127.0.0.1:18789", key: "agent:main:main") else {
+            return XCTFail("Gateway row should open its Control UI")
+        }
+        XCTAssertEqual(gateway.absoluteString, "http://127.0.0.1:18789/chat/main")
+        // A session page needs the browser's login; the Control UI root is what must answer.
+        XCTAssertEqual(probe.absoluteString, "http://127.0.0.1:18789/chat")
+        let hermesRow = "observed:hermes:hermes-" + String(repeating: "a", count: 32)
+        guard case .web(let dashboard, let dashboardProbe)? = response(hermesRow, hermes: true) else {
+            return XCTFail("Hermes messaging row should open the dashboard")
+        }
+        XCTAssertEqual(dashboard.absoluteString, SessionWebLinkRules.hermesDashboardSessionsURL)
+        XCTAssertEqual(dashboardProbe, dashboard)
+        XCTAssertNil(response("observed:claude:" + UUID().uuidString, gateway: "ws://127.0.0.1:18789"))
+        XCTAssertNil(response("observed:claude:" + UUID().uuidString, hermes: true))
+        XCTAssertNil(response("openclaw-gateway", gateway: "http://127.0.0.1:18789"))
+        XCTAssertNil(response("openclaw-gateway", gateway: "ws://user:pw@127.0.0.1:18789"))
+        // A decoded wire answer reaches the same rule.
+        let wire = try JSONDecoder().decode(IslandOriginResponse.self, from: Data(
+            #"{"id":"openclaw-gateway","openClawGateway":"ws://127.0.0.1:18789","openClawSessionKey":"agent:main:telegram:1"}"#.utf8))
+        guard case .web(let decoded, _)? = wire.checked(for: "openclaw-gateway") else { return XCTFail("wire answer") }
+        XCTAssertEqual(decoded.absoluteString, "http://127.0.0.1:18789/chat/main/telegram/1")
     }
 
     @MainActor
@@ -714,6 +978,61 @@ final class NotchSessionTests: XCTestCase {
             }
         }
         return count
+    }
+}
+
+@MainActor
+final class NotchIslandSettingsTests: XCTestCase {
+    func testSettingsPageReplacesTheRosterAtOneHeightAndIntroductionAddsItsCard() {
+        var metrics = NotchContentMetrics(sessionRows: 12, quotaWindows: 2)
+        let roster = metrics.expandedBodyHeight
+        metrics.introduction = true
+        XCTAssertEqual(metrics.expandedBodyHeight, roster + NotchContentMetrics.introductionHeight + 10)
+        metrics.settingsPage = true
+        XCTAssertEqual(metrics.expandedBodyHeight, NotchContentMetrics.settingsBodyHeight,
+                       "The settings page does not scroll and does not grow with the roster")
+        XCTAssertLessThanOrEqual(NotchContentMetrics.settingsBodyHeight, NotchIslandGeometry.expandedBodyLimit)
+    }
+
+    func testBothSettingsSurfacesOfferTheSameDisplays() {
+        let displays = [IslandDisplay(id: "a", name: "Studio Display", frame: .zero, menuBarHeight: 24, physical: nil)]
+        XCTAssertEqual(SessionIslandCopy.displayChoices(displays, selected: "").map(\.id), ["", "a"])
+        XCTAssertEqual(SessionIslandCopy.displayChoices(displays, selected: "gone").map(\.id), ["", "a", "gone"],
+                       "A disconnected choice stays visible instead of silently switching")
+        XCTAssertEqual(SessionIslandCopy.displayChoices(displays, selected: "gone").last?.title,
+                       SessionIslandCopy.disconnectedDisplay)
+        XCTAssertEqual(SessionIslandMode.allCases.map(\.title), ["Automatic", "Always Show", "Off"])
+    }
+
+    func testSettingsPageFitsWithEveryRowAndANote() async throws {
+        let suite = "NotchIslandSettings.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let prefs = AppPreferences(defaults: defaults)
+        prefs.islandMode = .always
+        prefs.islandShortcutUnavailable = true
+        let page = NotchIslandSettingsPage(preferences: prefs, controller: NotchSessionPanel())
+            .padding(.horizontal, 23)
+            .padding(.top, 6)
+            .padding(.bottom, 12)
+            .frame(width: 540)
+            .background(IslandStyle.surface)
+            .environment(\.colorScheme, .dark)
+        let host = NSHostingView(rootView: page)
+        host.appearance = NSAppearance(named: .darkAqua)
+        let height = host.fittingSize.height
+        XCTAssertLessThanOrEqual(height, NotchContentMetrics.settingsBodyHeight,
+                                 "Six rows and the note must fit the fixed page without scrolling")
+        host.frame = NSRect(x: 0, y: 0, width: 540, height: NotchContentMetrics.settingsBodyHeight)
+        host.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(100))
+        let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: bitmap)
+        let attachment = XCTAttachment(data: try XCTUnwrap(bitmap.representation(using: .png, properties: [:])),
+                                       uniformTypeIdentifier: "public.png")
+        attachment.name = "island-settings-page"
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 }
 #endif

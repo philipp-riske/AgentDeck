@@ -101,6 +101,7 @@ struct AgentDeckApp: App {
                         .environmentObject(preferences)
                         .environmentObject(stateHolder)
                         .environmentObject(daemonService)
+                        .environment(\.introduceSessionIsland, { [notchSessionPanel] in notchSessionPanel.introduce() })
                 }
         }
         .windowStyle(.hiddenTitleBar)
@@ -204,16 +205,27 @@ struct AgentDeckApp: App {
         // the status item steps aside and comes back as soon as the island
         // goes (Off or no eligible display in Automatic).
         MenuBarExtra(isInserted: $menuBarInserted) {
-            ControlTowerPanel()
-                .environmentObject(stateHolder)
-                .environmentObject(daemonService)
-                .environmentObject(preferences)
+            if preferences.islandPresentationMode {
+                Button("End Presentation Mode") { preferences.islandPresentationMode = false }
+                    .padding()
+            } else {
+                ControlTowerPanel()
+                    .environmentObject(stateHolder)
+                    .environmentObject(daemonService)
+                    .environmentObject(preferences)
+            }
         } label: {
-            AgentStatusIcon(
-                sessions: stateHolder.state.siblingSessions,
-                bridgeConnected: stateHolder.state.bridgeConnected,
-                style: preferences.menuBarIconStyle
-            )
+            Group {
+                if preferences.islandPresentationMode {
+                    Image(systemName: "eye.slash").accessibilityLabel("Presentation mode")
+                } else {
+                    AgentStatusIcon(
+                        sessions: stateHolder.state.siblingSessions,
+                        bridgeConnected: stateHolder.state.bridgeConnected,
+                        style: preferences.menuBarIconStyle
+                    )
+                }
+            }
             .onAppear {
                 guard !stateHolder.isInertHost else { return }
                 DockVisibilityController.shared.openDashboard = { openWindow(id: "dashboard") }

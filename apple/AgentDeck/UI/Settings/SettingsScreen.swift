@@ -10,52 +10,53 @@ private struct SessionIslandSettings: View {
 
     var body: some View {
         Group {
-            Picker("Session island", selection: $preferences.islandMode) {
-                Text("Automatic").tag(SessionIslandMode.automatic)
-                Text("Always Show").tag(SessionIslandMode.always)
-                Text("Off").tag(SessionIslandMode.off)
+            Picker(SessionIslandCopy.mode, selection: $preferences.islandMode) {
+                ForEach(SessionIslandMode.allCases, id: \.self) { mode in
+                    Text(mode.title).tag(mode)
+                }
             }
             .accessibilityIdentifier("session-island-mode")
             if preferences.islandMode == .always {
-                Picker("Island display", selection: $preferences.islandDisplayID) {
-                    Text("Main Display").tag("")
-                    ForEach(displays) { display in
-                        Text(verbatim: display.name).tag(display.id)
-                    }
-                    if missingDisplay {
-                        Text("Disconnected display").tag(preferences.islandDisplayID)
+                Picker(SessionIslandCopy.display, selection: $preferences.islandDisplayID) {
+                    ForEach(SessionIslandCopy.displayChoices(displays, selected: preferences.islandDisplayID), id: \.id) { choice in
+                        Text(verbatim: choice.title).tag(choice.id)
                     }
                 }
                 .accessibilityIdentifier("session-island-display")
             }
+            IslandPracticeButton(preferences: preferences)
             if preferences.islandMode != .off {
-                Toggle("Show when no progress is reported", isOn: $preferences.showIslandProgressNotices)
+                Picker(SessionIslandCopy.shortcut, selection: $preferences.islandShortcut) {
+                    ForEach(IslandShortcut.allCases, id: \.self) { shortcut in
+                        Text(shortcut.title).tag(shortcut)
+                    }
+                }
+                .accessibilityIdentifier("session-island-shortcut")
+                if preferences.islandShortcutUnavailable {
+                    Text(SessionIslandCopy.shortcutUnavailable)
+                        .foregroundStyle(DesignTokens.Session.awaiting)
+                        .font(.caption)
+                } else {
+                    Text(SessionIslandCopy.shortcutHint)
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Toggle(SessionIslandCopy.summaryOnly, isOn: $preferences.islandSummaryOnly)
+                Toggle(SessionIslandCopy.progressNotices, isOn: $preferences.showIslandProgressNotices)
             }
-            Text(detail)
+            if preferences.islandMode != .off || preferences.islandPresentationMode {
+                Toggle(SessionIslandCopy.presentation, isOn: $preferences.islandPresentationMode)
+                Text(SessionIslandCopy.presentationHint)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Text(SessionIslandCopy.detail(mode: preferences.islandMode, displays: displays,
+                                          selected: preferences.islandDisplayID))
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in
             displays = IslandDisplay.connected
-        }
-    }
-
-    private var missingDisplay: Bool {
-        !preferences.islandDisplayID.isEmpty && !displays.contains { $0.id == preferences.islandDisplayID }
-    }
-
-    private var detail: LocalizedStringKey {
-        switch preferences.islandMode {
-        case .off: return "Use the menu bar icon to open Control Tower."
-        case .automatic:
-            return displays.contains { $0.physical != nil }
-                ? "Sessions and usage appear beside the camera. Choose Always Show to use another display."
-                : "No camera notch detected. Choose Always Show to see sessions and usage on this Mac."
-        case .always:
-            return missingDisplay
-                ? "Using the main display until the selected display reconnects."
-                : "Click the island at the top of the display to see sessions. Right-click for Control Tower."
         }
     }
 }

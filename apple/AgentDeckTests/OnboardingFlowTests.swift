@@ -70,9 +70,11 @@ final class OnboardingFlowTests: XCTestCase {
         XCTAssertEqual(flow.step, .appearance)
         flow.next()
         flow.next()
+        XCTAssertEqual(flow.step, .island, "Setup leads to the island before the last page")
+        flow.next()
         flow.interest = .streamDeck
         flow.back()
-        XCTAssertEqual(flow.step, .agents)
+        XCTAssertEqual(flow.step, .island)
         flow.next()
         flow.next()
         XCTAssertEqual(flow.step, .ready)
@@ -104,6 +106,16 @@ final class OnboardingFlowTests: XCTestCase {
 
 @MainActor
 final class OnboardingPreferenceTests: XCTestCase {
+    func testDashboardChoicePrecedesAutomaticSelection() {
+        typealias Style = AppPreferences.DashboardType
+        XCTAssertEqual(Style.initial(stored: nil, returning: false) { true }, .aquarium3D)
+        XCTAssertEqual(Style.initial(stored: nil, returning: false) { false }, .standard)
+        XCTAssertEqual(Style.initial(stored: nil, returning: true) { true }, .standard)
+        XCTAssertEqual(Style.initial(stored: "standard", returning: false) { true }, .standard)
+        XCTAssertEqual(Style.initial(stored: "aquarium3d", returning: true) { false }, .aquarium3D)
+        XCTAssertEqual(Style.initial(stored: "unknown", returning: false) { true }, .standard)
+    }
+
     func testAppearanceAndExplicitSkipSurviveReopeningWithoutChangingConsent() {
         let suite = "OnboardingTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
@@ -138,8 +150,8 @@ final class OnboardingPresentationTests: XCTestCase {
         let state = AgentStateHolder()
         let daemon = DaemonService() // XCTest guard prevents starting the hub.
         let flow = OnboardingFlow()
-        for page in ["appearance", "agents", "ready", "stream-deck", "displays"] {
-            if page == "agents" || page == "ready" { flow.next() }
+        for page in ["appearance", "agents", "island", "ready", "stream-deck", "displays"] {
+            if ["agents", "island", "ready"].contains(page) { flow.next() }
             if page == "stream-deck" { flow.interest = .streamDeck }
             if page == "displays" { flow.interest = .displays }
             let view = OnboardingSheet(flow: flow)
@@ -168,6 +180,7 @@ final class OnboardingPresentationTests: XCTestCase {
             XCTAssertFalse(prefs.codexConfigInstalled)
             XCTAssertEqual(prefs.hookInstallConsent, .unknown)
             XCTAssertEqual(prefs.codexConfigConsent, .unknown)
+            XCTAssertEqual(prefs.islandMode, .automatic, "Showing the island step must not change where it appears")
         }
     }
 }

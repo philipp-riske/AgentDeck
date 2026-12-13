@@ -14,10 +14,19 @@ The Apple app is a SwiftUI multiplatform app that connects to the dashboard hub 
 
 ## Choose your dashboard
 
-In **Settings → Dashboard**, choose **Default** or **3D aquarium · Preview**.
+In **Settings → Dashboard**, choose **Pixel Aquarium** or **Living Aquarium**.
+New installations start in Living Aquarium on Apple GPU family 7 or newer with
+iOS/iPadOS 18 or macOS 15 or later. Other devices start in Pixel Aquarium.
 Your saved choice is preserved across updates. The native 3D view uses the same
-session data, usage information, and activity panels as the standard dashboard.
-It requires iOS/iPadOS 18 or later; the standard view remains available on iOS 17.
+session data, usage information, and activity panels as Pixel Aquarium.
+On iOS 17, only Pixel Aquarium is available.
+
+Both aquariums follow the device’s local clock. Seasonal colors follow the
+calendar month, with seasons reversed for a configured location south of the
+equator. On Mac, the aquarium follows the dashboard’s weather source, including
+Apple Weather when available. iPhone and iPad use the paired daemon’s MET Norway
+data. Reduce Motion keeps precipitation still. Without fresh weather, the light
+still changes through the day and the surface shows no precipitation.
 
 On iPhone and iPad, tap empty water to enter viewing mode: panels and labels fade
 away while the camera moves closer. Tap again to return. Reduce Motion removes
@@ -76,6 +85,31 @@ When the notch island is unavailable or disabled, the app lives in the menu bar 
 
 In Settings, **Session island** defaults to **Automatic**. It uses the camera notch when available and otherwise keeps the menu bar icon. Choose **Always Show** to put the island at the top center of any display. Select **Main Display** to follow the system setting or choose a specific monitor. If that monitor disconnects, the island moves to the main display until it reconnects. The left wing shows sessions and the lead agent. The right wing shows available Codex usage and adds a Claude row when the Node daemon supplies it. Hover for detail, click for the session list and all available usage windows, or right-click for Control Tower. Brief notices identify a session needing attention or completing a long turn.
 
+Open any live session from the list, including Hermes, Antigravity, Kiro CLI and IDE, Codex CLI and App, and monitor sessions. If several agents share a project, the island uses their names to distinguish them. A new question can replace an earlier one even on a read-only row. Open the session for choices that its agent cannot receive from the island.
+
+Session Island and Stream Deck address each held Claude question group, OpenCode observer question or permission, and OpenClaw execution or plugin approval separately. OpenCode controls require a recent poll by an observer capable of replying. “Recorded” means AgentDeck stored the choice. “Submitted” means AgentDeck started asynchronous delivery. Neither confirms that the agent completed the task. If a decision expires, is declined or remains unconfirmed, check the session. Older daemons retain their existing controls.
+
+An explicit OpenCode execution failure appears separately from completed turns. Tool errors during a turn, interrupted turns and silence do not produce this alert.
+
+First-run setup has a **Session island** step after the agent step. It shows a sample island with two fictional sessions. Click it and answer the sample question; nothing reaches a live agent. Choose **Automatic**, **Always Show** with a display, or **Off** on the same page. A change applies at once, so the live island appears or moves while setup is still open. If the island is visible when you choose **Get Started**, it opens once with a short introduction to where your sessions appear. To practice again later, choose **Try Session Island…** in Settings → Dashboard.
+
+The gear in the expanded island opens the island's own settings in place of the session list: where to show it, which display, the global shortcut, detail hiding, no-progress notices and Presentation mode. Every control works with one click and does not take keyboard focus. Choosing **Off** or **Presentation mode** hides the island at once; turn it back on from the AgentDeck menu bar icon. A display change waits until you return to the session list or click elsewhere, so the island does not jump to another screen while you are using it. **All Settings** opens the Settings window, which keeps the same island options under Dashboard. The island menu offers both **Island Settings** and **Settings…**.
+
+Clicking the island to browse leaves keyboard input with your current app. To use the keyboard, right-click the island and choose **Browse Sessions with Keyboard**, or choose a **Global island shortcut** in Settings → Dashboard. The shortcut is off by default. If the combination is unavailable, select a different one. Hiding the island also releases the shortcut.
+
+| Key | Action in keyboard mode |
+| --- | --- |
+| ↑ or ↓ | Move between sessions, including older idle sessions. |
+| 1–5 | Select one of the first five rows. This never answers a question. |
+| Return | Open the selected session or its Dashboard fallback. |
+| Tab or Shift-Tab | Move through the selected question’s choices. |
+| Space | Send the highlighted choice. A changed request clears the highlight. |
+| Esc or the global shortcut | Close the list and return keyboard input. |
+
+When a session offers a short, single-choice question, the island can display the original options. Click the wings to keep one question above the list. **Review** switches to another question. If the selected request changes, review the new request before answering. The island checks the live session again before sending. If no update arrives within five seconds, open the session to check the result. The island does not automatically resend your answer.
+
+In Settings, **Hide project and question details until expanded** limits hover and automatic previews to summary information. Right-click the island and choose **Presentation Mode** to hide it completely. Click the eye icon in the menu bar and choose **End Presentation Mode** to restore your previous display setting. This hides only the island and its menu details. Dashboard windows, system notifications and other apps can still appear in a screen share.
+
 For working sessions, the expanded list shows how long ago the timeline last
 recorded activity. Hover over the time to see its source. Turn on **Show when
 no progress is reported** to see a notice after 15 minutes of continuous
@@ -88,9 +122,9 @@ The list puts what needs handling first: sessions waiting for you, then finished
 
 A session stays listed while its own terminal process runs, up to six hours while it waits for an answer, and otherwise for 30 minutes of silence (a finished Codex thread with no known process for one minute). The app's own daemon and the CLI daemon follow the same rules, and unopened results survive a handover between them. When a daemon starts it lists sessions that were already running as idle until each one reports again, so a wait in progress can read idle until then.
 
-Select a session to return to a known Codex thread, Claude desktop chat or iTerm2 pane (**Go to session**). **Open** with an app name brings that running app forward without promising a particular tab. **Dashboard** opens the session in Work when no local destination can be verified. A Claude desktop chat requires a unique mapping from its CLI session to its desktop record. Without that mapping the app can still activate a verified host.
+Select a session to return to a known Codex thread, Claude desktop chat or iTerm2 pane (**Go to session**). **Open** with an app name brings that running app forward without promising a particular tab. An OpenClaw Gateway session opens in its Control UI, at the session awaiting approval or the one the deck is steering, and a Hermes messaging conversation opens the Hermes dashboard's Sessions page (**Open in Browser**); a Hermes CLI conversation brings its terminal forward. A web page is offered only when it is served on this Mac and answers. A session with no verified destination shows no link, and clicking it does nothing; **View in Dashboard** in the row's context menu opens it in Work. A Claude desktop chat requires a unique mapping from its CLI session to its desktop record. Without that mapping the app can still activate a verified host.
 
-The same policy applies when Swift serves the roster, when the Mac app connects to Node, and when both processes run. The app asks only the owner of the selected local connection. It discards responses after a handoff, checks the roster again on click and never searches a second daemon for a matching ID. Older Node versions without local lookup, remote sessions and ambiguous hosts use Dashboard. The island itself requires the Mac app to be running.
+The same policy applies when Swift serves the roster, when the Mac app connects to Node, and when both processes run. The app asks only the owner of the selected local connection. It discards responses after a handoff, checks the roster again on click and never searches a second daemon for a matching ID. Older Node versions without local lookup, remote sessions and ambiguous hosts show no link. The island itself requires the Mac app to be running.
 
 Exact iTerm2 destinations require version 3.7 or later and an updated local Claude or Codex hook. Codex records the identity on session start and may prompt for hook trust. The menu-bar item returns when you choose **Off**.
 

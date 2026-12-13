@@ -45,19 +45,67 @@ bumped, superseded by 1.0.17, and never published, so it exists only in git.
 
 ## Unreleased
 
-- OpenClaw approvals can now be answered on the Mac island, the Mac and iOS Dashboard, Control Tower and Android. Each shows what the command runs in plain words, the full command and why approval is needed.
-- An OpenClaw approval stays on screen until OpenClaw itself drops it. Another turn ending no longer hides it.
+- The gear in the expanded Session Island now opens the island's own settings
+  inside the island instead of the Settings window. Placement, display,
+  shortcut, detail hiding, no-progress notices and Presentation mode each take
+  one click. **All Settings** still opens the full window.
+- First-run setup on Mac adds a Session Island step. Try the sample island,
+  choose where it appears, and finish to see the live island open once with a
+  short introduction. Setup pages share one header and spacing style.
 
-- On Mac, right-click the session island header to open Control Tower, the
-  Dashboard or Settings, or to hide the island. Quota icons stay visible on
-  narrow displays, and the Antigravity icon now uses its full-color artwork.
+## 2026-12-12 — Apple 2.4.0
 
-- Add a read-only `agentdeck task verify-ci` command for a named GitHub Actions
-  job and step on a specified commit and run attempt. It never closes the task.
+- Session Island opens OpenClaw chats and the Hermes Sessions page in
+  your browser when their local web interfaces are available. For Hermes
+  CLI sessions, it brings the terminal forward. If the Mac cannot locate
+  a destination, right-click the row and choose **View in Dashboard**.
+- Try Session Island on Mac with two sample sessions, then choose a display.
+  Inspect sessions from supported agents and answer individual requests when
+  the agent supports replies. The island blocks repeat clicks while sending.
+- Browse sessions by keyboard with an optional global shortcut. Hide project
+  and question details in previews or hide the island in Presentation Mode.
+- Right-click the island header to open Control Tower, the Dashboard or
+  Settings, or to hide the island. Quota icons fit narrow displays and
+  Antigravity uses its full-color icon.
+- Choose Pixel Aquarium or Living Aquarium on Mac, iPhone and iPad.
+  Updates preserve your saved view. The scene follows local time, seasons
+  and recent weather.
+- Review OpenClaw commands and their reasons on the Dashboard, in Control
+  Tower or on the Mac island. An unrelated turn ending leaves approvals visible.
+- The Mac timeline distinguishes success, failure and interruption for
+  observed OpenCode 2.x turns. You can opt in to alerts when work stalls.
 
-- OpenCode 2.x observed turns now keep success, failure, and interruption
-  distinct in the Node and Mac timelines. Older observer stops are recorded
-  without claiming success. These are execution outcomes, not task verification.
+## 2026-12-12 — Android 2.4.0
+
+- Choose Pixel Aquarium or Living Aquarium. New installations select a view
+  for the device. Updates keep your saved choice. Both scenes reflect local
+  time, seasons and recent weather.
+- Review the complete OpenClaw command and why it needs approval before
+  answering. An unrelated turn ending leaves the request visible.
+
+## 2026-12-12 — npm 2.4.0
+
+- The CLI daemon now supplies local OpenClaw and Hermes session details
+  so Session Island on Mac can open the corresponding app or web interface.
+- The terminal reef follows local time and seasons. The daemon supplies
+  weather and time cues to supported displays.
+- Keep concurrent Claude, OpenCode and OpenClaw requests separate. An
+  unrelated turn ending no longer clears an OpenClaw approval.
+- Use `agentdeck task verify-ci` to check a GitHub Actions job and step on a
+  specific commit and run attempt. This read-only check leaves the task open.
+- Observed OpenCode 2.x turns distinguish success, failure and interruption.
+  Older observer stops leave the outcome unknown.
+
+## 2026-12-12 — Stream Deck 2.4.0
+
+- Respond to individual Claude question groups, OpenCode requests and
+  OpenClaw approvals. The deck guards against repeated responses while
+  delivery is pending.
+
+## 2026-12-12 — ESP32 2.4.0
+
+- Supported displays show time and weather cues from an updated daemon.
+  Smaller screens and e-ink displays keep space for activity and approvals.
 
 ## 2026-12-11 — Apple 2.3.1 (macOS)
 
