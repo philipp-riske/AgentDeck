@@ -198,7 +198,7 @@ jobs:
     name: macOS native parity (Swift toolchain)
     # Keep native execution on macOS while avoiding arm64 runner starvation.
     runs-on: macos-26-intel
-    timeout-minutes: 25
+    timeout-minutes: 35
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -234,11 +234,18 @@ jobs:
           pnpm --filter @agentdeck/hooks build
           pnpm --filter @agentdeck/bridge build
 
+      # Keep cold registry fetches and the first optimized Rust compile
+      # outside the fixture's 180s subprocess deadline. The test still
+      # invokes Cargo to verify the artifact is current.
+      - name: Build the native Glance rasterizer
+        timeout-minutes: 10
+        run: cargo build --locked --release --manifest-path shared/glance-raster/Cargo.toml
+
       - name: macOS-gated Vitest cases
         # Swift fixture compilers and bounded VM renders share this runner.
         # Run files serially to avoid CPU contention consuming their deadlines.
         # Keep every parity case and its production timeout unchanged.
-        run: pnpm exec vitest run hooks/src/__tests__/opencode-install.test.ts plugin/src/__tests__/reveal-session.test.ts bridge/src/__tests__/pairing-retirement.test.ts bridge/src/__tests__/daemon-recovery.test.ts shared/src/__tests__/daemon-parity.test.ts shared/src/__tests__/ci-wait-sync.test.ts shared/src/__tests__/daemon-relay-sync.test.ts bridge/src/__tests__/daemon-relay-native.test.ts bridge/src/__tests__/device-credential-native.test.ts bridge/src/__tests__/device-tls-server.test.ts bridge/src/__tests__/apme-retention-parity.test.ts bridge/src/__tests__/antigravity-observation.test.ts bridge/src/__tests__/calendar.test.ts bridge/src/__tests__/pixoo-baked.test.ts bridge/src/__tests__/pocket-autonomy-parity.test.ts bridge/src/__tests__/glance-frame-parity.test.ts bridge/src/__tests__/ips10-roster.test.ts bridge/src/__tests__/claude-background-tasks.test.ts bridge/src/__tests__/codex-background-terminals.test.ts bridge/src/__tests__/background-work.test.ts bridge/src/__tests__/matrix-expression.test.ts bridge/src/__tests__/tui-terrarium-snapshots.test.ts bridge/src/__tests__/daemon-supervisor.test.ts bridge/src/__tests__/fm-helper-build.test.ts bridge/src/__tests__/usage-api-recovery.test.ts bridge/src/__tests__/wifi-config.test.ts bridge/src/__tests__/apme-async-probes.test.ts scripts/__tests__/codex-shared-login.test.ts plugin-ulanzi/src/__tests__/daemon-transport.test.ts --maxWorkers=1
+        run: pnpm exec vitest run hooks/src/__tests__/opencode-install.test.ts plugin/src/__tests__/reveal-session.test.ts bridge/src/__tests__/pairing-retirement.test.ts bridge/src/__tests__/daemon-recovery.test.ts shared/src/__tests__/daemon-parity.test.ts shared/src/__tests__/ci-wait-sync.test.ts shared/src/__tests__/daemon-relay-sync.test.ts bridge/src/__tests__/daemon-relay-native.test.ts bridge/src/__tests__/local-operator.test.ts bridge/src/__tests__/device-credential-native.test.ts bridge/src/__tests__/device-tls-server.test.ts bridge/src/__tests__/apme-retention-parity.test.ts bridge/src/__tests__/antigravity-observation.test.ts bridge/src/__tests__/calendar.test.ts bridge/src/__tests__/pixoo-baked.test.ts bridge/src/__tests__/pocket-autonomy-parity.test.ts bridge/src/__tests__/glance-frame-parity.test.ts bridge/src/__tests__/ips10-roster.test.ts bridge/src/__tests__/claude-background-tasks.test.ts bridge/src/__tests__/codex-background-terminals.test.ts bridge/src/__tests__/background-work.test.ts bridge/src/__tests__/matrix-expression.test.ts bridge/src/__tests__/tui-terrarium-snapshots.test.ts bridge/src/__tests__/daemon-supervisor.test.ts bridge/src/__tests__/fm-helper-build.test.ts bridge/src/__tests__/usage-api-recovery.test.ts bridge/src/__tests__/wifi-config.test.ts bridge/src/__tests__/apme-async-probes.test.ts scripts/__tests__/codex-shared-login.test.ts plugin-ulanzi/src/__tests__/daemon-transport.test.ts --maxWorkers=1
         env:
           TZ: Asia/Seoul
 

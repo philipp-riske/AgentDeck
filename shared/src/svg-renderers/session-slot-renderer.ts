@@ -11,6 +11,7 @@ import type { AgentType } from '../adapter.js';
 import type { SessionInfo } from '../protocol.js';
 import type { PromptOption } from '../states.js';
 import { State } from '../states.js';
+import { sessionStateWords } from '../session-state-presentation.js';
 import { stateColor } from '../state-colors.js';
 import { PASSIVE_OFFLINE_LABEL, OPEN_AGENTDECK_LABEL } from '../connection-status.js';
 import { agentLogoIcon, openClawCreatureIcon } from './agent-logos.js';
@@ -514,15 +515,17 @@ export function renderSessionSlot(
   const modelText = formatModelEffort(session.modelName, session.effortLevel, 15);
   const p1 = agentSlotAccent(agent);
   const sColor = stateColor(session.state);
-  // RUNNING reads as a COOL teal (calm "in progress"); PERM keeps the semantic
-  // amber (stateColor → Session.awaiting). Previously RUNNING used a gold #F5B942 that
-  // collided with awaiting's amber, so the two states looked near-identical.
-  const WORKING_COLOR = '#2DD4BF';   // teal — cool, clearly not amber
-  const signalColor = isWorking ? WORKING_COLOR : sColor;
+  // RUNNING and PERM take their hues from the shared session-state presentation
+  // (DESIGN.md §2.7): cyan working, amber needs-you — the same two colours the
+  // Dashboard, island, Android and ESP32 draw. RUNNING once used a gold that
+  // collided with awaiting's amber, then a key-only teal; neither matched the
+  // other screens.
+  const signalColor = sColor;
   const fontFam = 'Inter, -apple-system, system-ui, Helvetica Neue, sans-serif';
   const lowResolutionKey = options?.lowResolutionKey === true;
-  const stateLbl = isAsking ? 'PERMIT?' : session.state === 'error' ? 'ERROR' : session.waitingOn ? `CI ${session.waitingOn.phase === 'unknown' ? 'WAIT' : session.waitingOn.phase.toUpperCase()}` : backgroundCompact(session.backgroundTaskCount, session.backgroundStandbyCount) ?? (isWorking ? 'RUNNING' : 'IDLE');
-  const colorText = isWorking ? '#CCFBF1' : isAsking ? '#FCD34D' : p1;
+  const waiting = sessionStateWords(session.state);
+  const stateLbl = isAsking ? (session.state === State.AWAITING_PERMISSION ? 'PERMIT?' : waiting.short) : session.state === 'error' ? 'ERROR' : session.waitingOn ? `CI ${session.waitingOn.phase === 'unknown' ? 'WAIT' : session.waitingOn.phase.toUpperCase()}` : backgroundCompact(session.backgroundTaskCount, session.backgroundStandbyCount) ?? (isWorking ? 'RUNNING' : 'IDLE');
+  const colorText = isWorking || isAsking ? sColor : p1;
   // The 16 px name has room for about 11 Latin characters before the key's
   // border; a 13-character line ("Documentation") ran off the edge. Wrap at 13
   // and step the face down to 14 px when a line needs the extra room.
@@ -574,7 +577,7 @@ export function renderSessionSlot(
   } else if (isAsking) {
     // PERM / AWAITING: a SOLID amber border that BREATHES (full perimeter, no
     // marching dashes) — a deliberately different motion + hue from RUNNING so
-    // "needs you" is unmistakable at a glance. Plus a bold amber PERM badge.
+    // "needs you" is unmistakable at a glance. The badge names the kind of wait.
     defs += blurDef;
     const amber = sColor; // Session.awaiting (DESIGN.md §2.7)
     const breathe = animated ? 0.45 + 0.55 * Math.abs(Math.sin(animFrame * PULSE_OMEGA)) : 1;
@@ -583,7 +586,7 @@ export function renderSessionSlot(
       `<rect x="8" y="8" width="128" height="128" rx="12" fill="none" stroke="${amber}" stroke-width="3" opacity="0.97"/>`,
     ].join('');
     // Bold filled amber pill — far more legible than the old 5px dot.
-    askDot = `<rect x="90" y="12" width="42" height="19" rx="9.5" fill="${amber}"/><text x="111" y="26" font-size="11" font-weight="800" text-anchor="middle" fill="#221500" font-family="${fontFam}">PERM</text>`;
+    askDot = `<rect x="90" y="12" width="42" height="19" rx="9.5" fill="${amber}"/><text x="111" y="26" font-size="11" font-weight="800" text-anchor="middle" fill="#221500" font-family="${fontFam}">${waiting.tiny}</text>`;
   }
 
   if (isActive) {
@@ -783,7 +786,7 @@ export function renderDetailInfo(
   // `questionDetail` is ordered most-decisive-first, so take its head.
   const promptWhy = awaitingPrompt ? (approvalReasonHead(session.questionDetail) ?? '') : '';
   const promptEls = promptLines.length > 0
-    ? promptLines.map((line, i) => `<text x="16" y="${59 + i * 20}" font-size="${questionFont}" font-weight="700" text-anchor="start" fill="#fbbf24" font-family="${fontFam}">${escXml(line)}</text>`).join('')
+    ? promptLines.map((line, i) => `<text x="16" y="${59 + i * 20}" font-size="${questionFont}" font-weight="700" text-anchor="start" fill="${stateColor(State.AWAITING_PERMISSION)}" font-family="${fontFam}">${escXml(line)}</text>`).join('')
       + (promptWhy ? `<text x="16" y="124" font-size="12" font-weight="600" text-anchor="start" fill="#94a3b8" font-family="${fontFam}">${escXml(truncate(promptWhy, 17))}</text>` : '')
     : '';
   const elements = [
@@ -800,7 +803,7 @@ export function renderDetailInfo(
     (modelName && agent !== 'openclaw' && !promptEls) ? `<text x="20" y="56" font-size="12" font-weight="600" text-anchor="start" fill="#94a3b8" font-family="${fontFam}">${escXml(formatModelEffort(modelName, effortLevel, 17))}</text>` : '',
     (mode && mode !== 'default' && agent !== 'openclaw' && !promptEls) ? `<text x="20" y="74" font-size="11" font-weight="700" text-anchor="start" fill="#a78bfa" font-family="${fontFam}">${escXml(truncate(mode.toUpperCase(), 17))}</text>` : '',
     promptEls,
-    promptEls ? '' : `<text x="20" y="120" font-size="12" font-weight="700" text-anchor="start" fill="${tool ? '#fbbf24' : sColor}" font-family="${fontFam}">${escXml(toolDisplay)}</text>`,
+    promptEls ? '' : `<text x="20" y="120" font-size="12" font-weight="700" text-anchor="start" fill="${sColor}" font-family="${fontFam}">${escXml(toolDisplay)}</text>`,
   ].join('');
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${SIZE}" height="${SIZE}" viewBox="0 0 ${SIZE} ${SIZE}">${elements}</svg>`;
 }

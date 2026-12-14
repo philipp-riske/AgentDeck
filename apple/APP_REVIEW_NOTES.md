@@ -254,6 +254,10 @@ look built from the Watch's last saved summary for the same account. Without a
 Mac that has Remote monitoring turned on, the Watch shows "Turn on Remote
 observation in AgentDeck on your Mac."
 
+After a reinstall, the same Apple Account can explicitly replace a stopped
+publisher or one inactive for at least 24 hours. Recovery leaves sharing off
+and requires a fresh opt-in for receiver notifications.
+
 Stop sharing records a disabled state, with durable retry when offline. Delete
 remote data stops sharing and removes this installation's product records and
 subscriptions; uncertain deletion stays pending. Stop receiving clears the
@@ -700,6 +704,7 @@ NO ACCOUNT REQUIRED. Review on a clean Mac with only AgentDeck installed.
 
 NEW IN 2.4.0 — MACOS ONLY
 Settings > Dashboard > Try Session Island shows two sample sessions. Click the island and answer the sample question. No live agent receives it. Close the preview to keep current settings. Setup also offers Pixel Aquarium and Living Aquarium.
+Outside the preview, open Session Island to see Recent Work. It lists tasks completed in the past 24 hours. Without recorded tasks, it shows an empty state.
 
 REMOTE MONITORING (INTRODUCED IN 2.2.0)
 Settings > Remote monitoring: optional sharing of encrypted work counts and attention updates to the user's private CloudKit database for the iPhone, iPad and Watch apps (same Apple Account; no AgentDeck server). Session/allowance details are a separate switch. No prompts, project names, paths or credentials are uploaded. Stop sharing and Delete remote data are durable offline. Off by default.

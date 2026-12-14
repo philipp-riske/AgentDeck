@@ -41,7 +41,7 @@
 // Device Preview draws BACK itself and carries the label (D200HLayoutModel).
 // Ported 2026-10-28: the state and tool labels pass `backgroundStandbyCount`
 // to the background compact label (STBY n for standby-only work).
-// SYNC-HASH shared/src/svg-renderers/session-slot-renderer.ts 3b07cee0c279c2233603d1049e46a193f537e053
+// SYNC-HASH shared/src/svg-renderers/session-slot-renderer.ts 202b705c5b04f05d5f7fed59e4b3db0c25d8ce44
 //
 // Pin reviewed 2026-11-02: option/detail typography and controller labels changed
 // outside this session-card-only mirror; its 144-unit canvas is unchanged.
@@ -157,33 +157,30 @@ struct SessionSlotView: View {
         guard let m = session.modelName else { return "" }
         return SessionSlotText.truncate(m, max: 12)
     }
+    private var waitingState: AgentConnectionState {
+        AgentConnectionState(rawValue: session.state ?? "") ?? .idle
+    }
     private var stateLabelText: String {
         if mode != .asking, session.state == "error" { return "ERROR" }
         if mode != .asking, let wait = session.waitingOn { return "CI " + (wait.phase == "unknown" ? "WAIT" : wait.phase.uppercased()) }
         if mode != .asking, let text = BackgroundDevicePolicy.compact(session.backgroundTaskCount, standby: session.backgroundStandbyCount) { return text }
         switch mode {
         case .working: return "RUNNING"
-        case .asking:  return "PERMIT?"
+        case .asking:  return waitingState == .awaitingPermission ? "PERMIT?" : waitingState.sessionWords.short
         case .idle:    return "IDLE"
         }
     }
-    /// RUNNING is a cool teal, PERM the semantic amber — mirrors the TS
-    /// renderer's WORKING_COLOR/stateColor split (f9869f9e) so the two states
-    /// never read as the same hue.
+    /// RUNNING and PERM use the shared session-state colours (cyan working,
+    /// amber needs-you), mirroring the TS renderer's `stateColor`, so a key
+    /// matches every other screen. The label text uses the same hue.
     private var signalColor: Color {
         switch mode {
-        case .working: return Color(hex: "#2DD4BF")
+        case .working: return DesignTokens.Session.working
         case .asking:  return DesignTokens.Session.awaiting
         case .idle:    return palette.primary
         }
     }
-    private var accentColorText: Color {
-        switch mode {
-        case .working: return Color(hex: "#CCFBF1")
-        case .asking:  return Color(hex: "#FCD34D")
-        case .idle:    return palette.primary
-        }
-    }
+    private var accentColorText: Color { signalColor }
     private var toolText: String {
         if mode != .asking, let wait = session.waitingOn {
             return "CI " + (wait.phase == "unknown" ? "wait" : wait.phase) + (wait.pr.map { " #\($0)" } ?? "") + (wait.checks.map { " · \($0.passed)/\($0.total)" } ?? "")
@@ -252,7 +249,7 @@ struct SessionSlotView: View {
                     .offset(x: 42, y: -50)
             }
             if mode == .asking {
-                permBadge
+                waitingBadge
                     .offset(x: 39, y: -50)
             }
             if mode == .idle && session.waitingOn == nil {
@@ -326,14 +323,14 @@ struct SessionSlotView: View {
         }
     }
 
-    /// Bold amber PERM pill (TS askDot: 42×19 at x=90,y=12) — replaced the
+    /// Bold amber waiting pill (TS askDot: 42×19 at x=90,y=12) — replaced the
     /// old 5px dot so "needs you" is legible at a glance.
-    private var permBadge: some View {
+    private var waitingBadge: some View {
         ZStack {
             Capsule()
                 .fill(signalColor)
                 .frame(width: 42, height: 19)
-            Text("PERM")
+            Text(waitingState.sessionWords.tiny)
                 .font(.system(size: 11, weight: .heavy))
                 .foregroundStyle(Color(hex: "#221500"))
         }

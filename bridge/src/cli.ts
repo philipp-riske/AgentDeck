@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { fetchLocalOperator } from './local-peer.js';
+import { fetchLocalOperator, publishNodeHealthSocket } from './local-peer.js';
 import { registerDeviceSecurityCommands } from './device-security-cli.js';
 import { registerDotCommands } from './dot-cli.js';
 import { APME_RETENTION } from './apme/retention-policy.generated.js';
@@ -1609,6 +1609,7 @@ daemon
             onStillWaiting: () => log(`Still starting — waiting for a daemon to bind.`),
           });
           if (verdict.ok) {
+            publishNodeHealthSocket(verdict.daemon.port, verdict.daemon.pid);
             log(`Daemon started (PID ${verdict.daemon.pid}, build ${verdict.daemon.build ?? 'unknown'}) `
               + `under the ${describeSupervisor(supervisor)}`
               + `${verdict.daemon.port === preferredPort.port ? '' : ` on port ${verdict.daemon.port}`}.`);
@@ -1895,6 +1896,7 @@ daemon
     }
 
     const started = verdict.daemon;
+    if (startedBySupervisor) publishNodeHealthSocket(started.port, started.pid);
     if (started.port !== preferredPort.port) {
       log(`Daemon restarted (PID ${started.pid}) on port ${started.port} — it could not take ${preferredPort.port}.`);
     } else {
@@ -3469,6 +3471,46 @@ program
 // manual gesture at all before idle_gap landed.
 
 const task = program.command('task').description('Manage APME tasks and check completion evidence');
+
+async function taskCiRequest(action: 'expect' | 'check', options: Record<string, string>): Promise<void> {
+  const { readDaemonInfo, findDaemonPort } = await import('./session-registry.js');
+  const info = readDaemonInfo();
+  const port = info?.httpPort ?? info?.port ?? findDaemonPort();
+  try {
+    if (!port) throw new Error();
+    const response = await fetch(`http://127.0.0.1:${port}/task/ci`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...options, action }), redirect: 'error', signal: AbortSignal.timeout(25_000),
+    });
+    const result = await response.json() as { error?: string; evidence?: { state: string } };
+    if (!response.ok && !result.error) throw new Error();
+    process.stdout.write(JSON.stringify(result) + '\n');
+    const state = result.evidence?.state;
+    process.exitCode = response.ok && (action === 'expect' || state === 'verified') ? 0 : state === 'not_met' ? 1 : 2;
+  } catch {
+    process.stderr.write('Task CI unavailable. Check the local Node daemon and retry.\n');
+    process.exitCode = 2;
+  }
+}
+
+task.command('expect-ci')
+  .description('Bind the active task to an exact GitHub Actions step')
+  .requiredOption('--session-id <id>', 'Session with an active task')
+  .option('--task-id <id>', 'Require this active task')
+  .option('--pr <number>', 'Also require this pull request and current head')
+  .requiredOption('--repo <owner/repo>', 'GitHub repository')
+  .requiredOption('--sha <commit>', 'Expected full head commit SHA')
+  .requiredOption('--run <id>', 'Workflow run ID')
+  .requiredOption('--attempt <number>', 'Workflow run attempt')
+  .requiredOption('--job <name>', 'Exact GitHub job name')
+  .requiredOption('--step <name>', 'Exact GitHub step name')
+  .action((opts: Record<string, string>) => taskCiRequest('expect', opts));
+
+task.command('check-ci')
+  .description('Check a declared target and record the result without closing the task')
+  .requiredOption('--session-id <id>', 'Original session')
+  .requiredOption('--task-id <id>', 'Task ID returned by expect-ci')
+  .action((opts: Record<string, string>) => taskCiRequest('check', opts));
 
 task
   .command('verify-ci')

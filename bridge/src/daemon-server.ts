@@ -1,4 +1,5 @@
-import { isCurrentUserTCPPeer, nodeOwnerSocketPaths } from './local-peer.js';
+import { TaskCiChecks } from './task-ci.js';
+import { isCurrentUserTCPPeer, nodeHookSocketPath, nodeOwnerSocketPaths } from './local-peer.js';
 import { DeviceSecurityReplica } from './device-security-replica.js';
 import { DeviceSecurityManager } from './device-security-manager.js';
 import { ClaudeAttentionLifecycle } from '@agentdeck/shared';
@@ -280,7 +281,7 @@ import {
   DeviceVoiceReplyRouter, speakableReply, spokenDigest, pcmFromWav, type ReplySink,
 } from './device-voice-reply.js';
 import { rawSessionId, isSessionSettingsRequestId, isSessionSettingsTargetKey, isSessionSettingKey, isSessionSettingValue, type AgentType, type SessionSettingsEvent, type StateSnapshot } from '@agentdeck/shared';
-import { codexApprovalReviewerForHook, codexTurnOutcomeFromRollout, codexTurnOutcomeFromRolloutPath, lastAgentMessageFromCodexRollout } from './codex-rollout-response.js';
+import { codexHandoverPrompt, observedTurnUsage, codexApprovalReviewerForHook, codexTurnOutcomeFromRollout, codexTurnOutcomeFromRolloutPath, lastAgentMessageFromCodexRollout } from './codex-rollout-response.js';
 import { callFoundationModelsHelper } from './foundation-models-helper.js';
 import {
   initModules,
@@ -1919,6 +1920,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<void> {
   // 6 runs from 9/29–9/30 sat open 26 h after their sessions exited
   // (2026-10-01). A run whose session has left every roster for
   // CODEX_RUN_VANISH_GRACE_MS is closed by `sweepVanishedCodexRuns`.
+  const observationStartedAt = Date.now();
   const codexApmeSessions = new Set<string>();
   const codexRosterAbsentSince = new Map<string, number>();
   const hookClaudeSessions = new HookClaudeSessions();
@@ -2206,6 +2208,10 @@ export async function startDaemon(opts: DaemonOptions): Promise<void> {
     bridgePort: port,
   });
 
+  const taskCi = new TaskCiChecks(
+    session => apme ? apme.collector.getActiveTaskId(session) : fallbackTasks?.getActiveTaskId(session),
+    entry => core.bridgeTimeline.addEntry(entry),
+  );
   const deviceSecurityReplica = new DeviceSecurityReplica();
   let deviceSecurity: DeviceSecurityManager | null = null;
   const httpServer = createServer((req, res) => {
@@ -2213,9 +2219,20 @@ export async function startDaemon(opts: DaemonOptions): Promise<void> {
       handleDaemonRequest(req, res, false);
       return;
     }
+    // Installed POSIX hooks allow curl 300 ms to discover a live port.
+    // Under load macOS lsof can take longer than that. A slow unauthenticated
+    // curl probe gets public health only. The subsequent POST must prove
+    // ownership independently. Never race a credential-bearing response.
+    const probe = process.platform === 'darwin' && req.method === 'GET' && req.url === '/health'
+      && req.headers['user-agent']?.startsWith('curl/') && req.headers.authorization === undefined;
+    const deadline = probe ? setTimeout(() => {
+      if (!res.destroyed && !res.headersSent) handleDaemonRequest(req, res, false);
+    }, 150) : undefined;
     void isCurrentUserTCPPeer(req.socket).then(owned => {
-      if (!res.destroyed) handleDaemonRequest(req, res, owned);
+      clearTimeout(deadline);
+      if (!res.destroyed && !res.headersSent) handleDaemonRequest(req, res, owned);
     }).catch(error => {
+      clearTimeout(deadline);
       debug('daemon', `HTTP request failed: ${String(error)}`);
       res.destroy();
     });
@@ -3920,7 +3937,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<void> {
           return;
         }
         const { boundary, agentType: hookAgentType } = classifyObservedHookEvent(eventName, mapped);
-        if (localOwner && trustedOriginRequest(req)) {
+        if (localOwner && (ownerSocket || trustedOriginRequest(req))) {
           localOrigins.note(hookAgentType, json.session_id, boundary, headerPid, req.headers['x-agentdeck-iterm-session']);
         }
         if (hookAgentType === 'claude-code' && localOwner) {
@@ -4350,14 +4367,20 @@ export async function startDaemon(opts: DaemonOptions): Promise<void> {
               apme.collector.ingestHook(parkedSid, 'session_end', { session_id: parkedSid, reason: 'moved_to_background' });
               apme.collector.closeRun(parkedSid);
             }
+            const recovered = boundary === 'stop' && hookAgentType === 'codex-cli'
+              && !apme.collector.getRunId(hookSid) && json.synthetic_stop !== true
+              ? codexHandoverPrompt(hookSid, observationStartedAt) : undefined;
             if (!apme.collector.getRunId(hookSid)
-                && (boundary === 'session_start' || boundary === 'user_prompt_submit')) {
+                && (recovered || boundary === 'session_start' || boundary === 'user_prompt_submit')) {
               apme.collector.openRun({
                 sessionId: hookSid,
                 agentType: hookAgentType,
                 projectName: hookProject,
                 projectPath: hookCwd || undefined,
               });
+            }
+            if (recovered) {
+              apme.collector.ingestHook(hookSid, 'user_prompt_submit', { prompt: recovered.prompt }, recovered.startedAt);
             }
             // Feed the agent-neutral boundary name: the collector's
             // normalizeHookEventName only understands the Claude-shaped
@@ -4538,6 +4561,11 @@ export async function startDaemon(opts: DaemonOptions): Promise<void> {
             // `turnOpen`'s: the timeline drops `<task-notification>` prompts, so
             // it reads a turn one of them opened as closed (see
             // `recordStopReply`).
+            const opened = apme.collector.activeTurnStartedAt(hookSid);
+            if (opened != null) {
+              const usage = observedTurnUsage(hookAgentType, hookSid, tp, opened);
+              if (usage) apme.collector.addUsageIncrement(hookSid, usage);
+            }
             apme.collector.recordStopReply(hookSid, responseText);
             // Close the APME turn on the Stop that ended it, tagged with which
             // Stop that was. Runs AFTER the response capture above (the
@@ -4864,6 +4892,18 @@ export async function startDaemon(opts: DaemonOptions): Promise<void> {
       return;
     }
 
+    if (req.method === 'POST' && pathname === '/task/ci') {
+      if (!localOwner || !trustedOriginRequest(req)) {
+        res.writeHead(403).end();
+        return;
+      }
+      void readJsonBody(req, 8192).then(body => taskCi.handle(body)).then(result => {
+        res.writeHead('error' in result ? 409 : 200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify(result));
+      }).catch(() => res.writeHead(400).end());
+      return;
+    }
+
     // Manual task-close endpoint — drives `closeTaskExternal` on the APME
     // collector. Used by the CLI (`agentdeck task done` / `task cancel`)
     // and the macOS detail-pane "Mark task complete" button. Body:
@@ -5097,6 +5137,23 @@ export async function startDaemon(opts: DaemonOptions): Promise<void> {
     sessions: await core.buildSessionsSnapshot(), usage: core.buildUsage(),
     display: deviceDisplayState(),
   }), posture.loopbackOnly ? '127.0.0.1' : '0.0.0.0');
+  // lsof can exceed the entire hook budget under load. A private socket
+  // proves the local account before the short-lived producer disappears.
+  const hookPath = nodeHookSocketPath(port);
+  if (hookPath) {
+    const hooks = createServer((req, res) => {
+      if (req.method !== 'POST' || req.headers.host !== `127.0.0.1:${port}`
+          || req.headers.origin !== undefined || req.headers['sec-fetch-site'] !== undefined
+          || !(req.url === CLAUDE_STATUSLINE_ROUTE || /^\/hooks\/[A-Za-z0-9_]+$/.test(req.url ?? ''))) {
+        res.writeHead(403).end();
+        return;
+      }
+      handleDaemonRequest(req, res, true, true);
+    });
+    hooks.on('error', error => debug('daemon', `Local hook listener unavailable: ${error.message}`));
+    httpServer.once('close', () => hooks.close());
+    hooks.listen(hookPath);
+  }
   for (const socketPath of nodeOwnerSocketPaths(port)) {
     const ownerHealth = createServer((req, res) => {
       if (req.method !== 'GET' || req.url !== '/health') {
