@@ -2,7 +2,6 @@ import java.util.Properties
 
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("org.jetbrains.kotlin.plugin.serialization")
 }
@@ -76,6 +75,15 @@ android {
     }
 }
 
+// Keep local SDK discovery unchanged unless a verified SDK directory is supplied.
+providers.gradleProperty("robolectricSdkDir").orNull?.let { sdkDir ->
+    tasks.withType<Test>().configureEach {
+        inputs.files(fileTree(sdkDir) { include("*.jar") }).withPathSensitivity(PathSensitivity.NAME_ONLY)
+        systemProperty("robolectric.dependency.dir", sdkDir)
+        systemProperty("robolectric.offline", "true")
+    }
+}
+
 // Kotlin 2.x removed `android.kotlinOptions`; the JVM target now lives on the
 // Kotlin extension's compilerOptions DSL.
 kotlin {
@@ -113,7 +121,7 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.1")
 
     // DataStore
-    implementation("androidx.datastore:datastore-preferences:1.0.0")
+    implementation("androidx.datastore:datastore-preferences:1.3.0")
 
     // Debug
     debugImplementation("androidx.compose.ui:ui-tooling")
@@ -127,11 +135,32 @@ dependencies {
 }
 
 // Package the canonical typeface directly; no manually maintained font mirror.
-val aquariumFonts by tasks.registering(Copy::class) {
-    from(rootProject.file("../bridge/assets/fonts")) {
-        include("IBMPlexSans-Regular.ttf", "LICENSES.md")
+abstract class AquariumFonts : DefaultTask() {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.NAME_ONLY)
+    abstract val fonts: ConfigurableFileCollection
+
+    @get:OutputDirectory
+    abstract val output: DirectoryProperty
+
+    @get:Inject
+    abstract val files: FileSystemOperations
+
+    @TaskAction
+    fun packageFonts() {
+        files.sync {
+            from(fonts) { into("fonts") }
+            into(output)
+        }
     }
-    into(layout.buildDirectory.dir("generated/aquariumAssets/fonts"))
 }
-android.sourceSets.getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/aquariumAssets"))
-tasks.named("preBuild").configure { dependsOn(aquariumFonts) }
+
+val aquariumFonts by tasks.registering(AquariumFonts::class) {
+    fonts.from(rootProject.fileTree("../bridge/assets/fonts") {
+        include("IBMPlexSans-Regular.ttf", "LICENSES.md")
+    })
+    output.set(layout.buildDirectory.dir("generated/aquariumAssets"))
+}
+androidComponents.onVariants { variant ->
+    variant.sources.assets?.addGeneratedSourceDirectory(aquariumFonts, AquariumFonts::output)
+}
