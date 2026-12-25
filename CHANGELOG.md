@@ -43,6 +43,32 @@ file's own rule forbids reconstructing its notes. The commit above is the
 record. `npm 1.0.16` (`37c674b8`) is a different case and needs nothing — it was
 bumped, superseded by 1.0.17, and never published, so it exists only in git.
 
+## Unreleased
+
+- The Node daemon no longer shuts a local program out of a whole connection because
+  one check of its account ran out of time. On macOS it checks once more right away,
+  and on macOS and Windows the next request gets a new check. Without that proof a
+  program still needs the pairing token, and the daemon's log now says when a check
+  had no answer.
+- Stream Deck reads the system volume only while a volume dial is visible.
+  Profiles without one no longer run a volume check every two seconds (#926).
+- Dictation to Claude Code now shows whether Claude received, held or refused the
+  message. On macOS, held and refused messages stayed at `receipt pending`. With
+  recent Claude Code versions, received messages did too (#675).
+- IPS 10.1" and Waveshare P4 86 join a network only after their C6 radio has
+  started. Joining too early restarted an IPS 10.1" over and over when its C6 ran
+  ESP-Hosted 3.x. If the radio stays silent, Wi-Fi stays off and USB keeps
+  working. ESP-Hosted 3.x on the C6 is still not supported (#920).
+- The aquarium on the Waveshare P4 86 draws 9.9 frames a second, up from 3. Thanks
+  to @andre68723 (#922).
+- A long press on the aquarium opens Settings on touch boards. The press used to go
+  to the picture, which ignores touch. The IPS 10.1" has no Settings screen. Thanks
+  to @andre68723 (#923).
+- IPS 10.1" no longer waits without a limit when it turns the picture in hardware.
+  A driver bug in ESP-IDF 5.5.5 can leave some sizes unfinished, and the screen
+  would stop until a restart. The processor now turns those sizes, and any other
+  that takes longer than a second (#920).
+
 ## 2026-12-16 — ESP32 2.4.1
 
 - Use the Waveshare ESP32-P4-WIFI6-Touch-LCD-4B as a 720×720 display.

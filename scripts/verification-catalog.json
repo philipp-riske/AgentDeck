@@ -457,7 +457,7 @@
       "required": true,
       "command": "node scripts/security-pipeline-health.mjs",
       "proves": [
-        "Both the latest completed scan and the scheduled scan must succeed within the freshness window. A push or manual scan cannot substitute for a failed schedule."
+        "Both the latest completed scan and the scheduled scan must succeed within the freshness window. A push or manual scan cannot substitute for a failed schedule. On a pull request, a scan that ran in time and failed only in a dependency audit that is also required there is a warning."
       ],
       "does_not_prove": [
         "Future GitHub scheduler delivery; a first schedule within startup grace remains unverified, not healthy."
@@ -1260,7 +1260,7 @@
       "command": "osv-scanner scan source --config security/osv-scanner.toml --lockfile shared/glance-raster/Cargo.lock",
       "evidence": ["scripts/github_release_download.py", "scripts/__tests__/github-release-download.test.py"],
       "proves": [
-        "Cargo.lock is queried by checksum-pinned OSV Scanner without running build scripts; three dated maintenance-only exceptions are visible in policy."
+        "Cargo.lock is queried by checksum-pinned OSV Scanner without running build scripts; dated maintenance-only exceptions are visible in policy."
       ],
       "does_not_prove": [
         "A full firmware/native dependency inventory or C++ vulnerability analysis; unmaintained crates are tracked separately from confirmed vulnerabilities."
@@ -1415,6 +1415,7 @@
         "bridge/src/__tests__/local-trust-*.test.ts",
         "bridge/src/__tests__/local-session-origin.test.ts",
         "bridge/src/__tests__/local-operator.test.ts",
+        "bridge/src/__tests__/local-peer-no-answer.test.ts",
         "bridge/src/__tests__/setup-status.test.ts",
         "shared/src/__tests__/local-trust*.test.ts",
         "shared/src/__tests__/pairing-code*.test.ts",
