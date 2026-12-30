@@ -40,6 +40,10 @@ bumped, superseded by 1.0.17, and never published, so it exists only in git.
 
 ### Apple
 
+- On Mac, clicking a Claude Code session in the Session Island now brings its
+  iTerm2 tab or pane to the front even after iTerm2 restarts, provided the
+  session is still running and AgentDeck can identify the pane.
+  Thanks to @puritysb (PR #964).
 - The aquarium shows linked personal agents as animated 3D characters: Gemini, Claude Duet,
   Muse and Pickle. A separate row lists what each one is doing. They stay out of session counts
   and cannot approve anything. Each appears only after you connect its source.
@@ -111,12 +115,20 @@ bumped, superseded by 1.0.17, and never published, so it exists only in git.
 
 ### ESP32
 
+- Ulanzi TC001 sends USB status reports in smaller blocks so the computer can read
+  them without missing fields or receiving display logs mid-report. Thanks to @puritysb (PR #967).
 - Boards show the status of personal agents linked on your computer. Sessions and waiting
   approvals keep priority on small screens. Thanks to @puritysb (PR #956).
 - A USB-connected IPS10 can request the Dot panel when the Mac user enables the shortcut.
   Thanks to @puritysb (PR #952).
 - P4 boards report heap use and failed allocations in `device_info` and log stack headroom by task ID.
   Part of #939 (PR #950). Thanks to @andre68723.
+- The other boards report the same heap figures. A board short on memory leaves them out
+  and still identifies itself. Extends the work by @andre68723 for #939 (PR #960).
+- IPS 3.5 and T-Embed reuse one display buffer, leaving more internal memory for
+  Wi-Fi when USB disconnects or a firmware update starts (PR #960).
+- Wi-Fi firmware updates skip USB replies when the serial link is inactive.
+  This prevents a closed USB port from delaying every chunk (PR #960).
 - IPS 10.1" and Waveshare P4 86 join a network only after their C6 radio has
   started. Joining too early restarted an IPS 10.1" over and over when its C6 ran
   ESP-Hosted 3.x. If the radio stays silent, Wi-Fi stays off and USB keeps
