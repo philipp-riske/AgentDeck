@@ -49,6 +49,36 @@ export function detachedEnv(env = process.env) {
   return { ...env, RUNNER_TRACKING_ID: '' };
 }
 
+// XCTest launches the app under its normal bundle ID. Exclude only the
+// dedicated runner's exact test products from the deployment handover.
+export function isRunnerTestHost(path, temp) {
+  if (!temp?.startsWith('/')) return false;
+  return [
+    'AgentDeckDerivedData/Build/Products/Debug',
+    'AgentDeckDerivedData/Build/Products/DotPreviewRelease',
+    'AgentDeckCloudKitDerivedData/Build/Products/CloudKitPoCDebug',
+  ].some(product => path === join(temp, product, 'AgentDeck.app'));
+}
+
+// open -n still goes through SingletonGuard. A live XCTest host shares the
+// installed bundle ID, so the new process activates the host and exits.
+// Leave the user's running app in place until the test process has gone.
+export async function waitForTestHosts(runningCopies, temp, {
+  timeoutMs = 10 * 60_000, intervalMs = 2_000, now = Date.now, alreadyRunning,
+  sleep = ms => new Promise(resolve => setTimeout(resolve, ms)),
+} = {}) {
+  const deadline = now() + timeoutMs;
+  for (;;) {
+    const copies = runningCopies();
+    if (alreadyRunning && copies.some(app => app.path === alreadyRunning)) return copies;
+    const host = copies.find(app => isRunnerTestHost(app.path, temp));
+    if (!host) return copies;
+    const remaining = deadline - now();
+    if (remaining <= 0) throw new Error(`XCTest host still running at ${host.path} (PID ${host.pid})`);
+    await sleep(Math.min(intervalMs, remaining));
+  }
+}
+
 /** Start this installed copy even when another checkout's app has the same ID. */
 export function launchInstalledApp(target, run, env, runningCopies) {
   if (runningCopies().some(app => app.path === target)) return;
@@ -226,8 +256,11 @@ async function deploy() {
       prepare: async () => {
         run('stage-app', 'ditto', [sourceApp, staged]);
         run('app-signature', 'codesign', ['--verify', '--deep', '--strict', staged]);
+        await waitForTestHosts(runningCopies, process.env.AGENTDECK_MACOS_TEST_TEMP);
+        if (validateCheckout(root, process.env.GITHUB_SHA) !== sha) throw new Error('Main changed during staging');
       },
       quit: async () => {
+        // A host starting since staging is a conflict, never a quit target.
         const current = runningCopies();
         const external = current.find(app => app.path !== target && !isDeploymentBackup(root, app.path));
         if (external) throw new Error(`Close the other AgentDeck copy before deployment: ${external.path} (PID ${external.pid})`);
@@ -257,7 +290,10 @@ async function deploy() {
         if (pids.length) throw new Error('Installed app did not quit within 60 s; preserving it');
       },
       launch: async () => {
-        launchInstalledApp(target, run, process.env, runningCopies);
+        // A new test may start during the graceful quit or backup swap.
+        const ready = await waitForTestHosts(runningCopies, process.env.AGENTDECK_MACOS_TEST_TEMP,
+          { alreadyRunning: target });
+        launchInstalledApp(target, run, process.env, () => ready);
         console.log('App instances after launch request:', JSON.stringify(runningCopies()));
       },
     });
