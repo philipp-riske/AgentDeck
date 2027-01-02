@@ -79,12 +79,39 @@ bumped, superseded by 1.0.17, and never published, so it exists only in git.
   distinguishes low fog from clouds. This extends the aquariums introduced by
   @puritysb in PR #896 (update `d84ae0562`).
 
+### ESP32
+
+- With wake listening enabled, IPS10 can now learn from calls the original
+  detector missed completely. A second model listens on the panel. A new
+  local classifier must pass a separate trial before it can add a chime.
+  Muting wake detection clears the learned weights. Thanks to @puritysb
+  (PR #989).
+
+- With wake detection enabled, IPS10 can use quiet timeouts and successful
+  retries to reduce unwanted chimes. It can also learn to accept one brief
+  score drop. Both changes require local validation and roll back if a
+  later call contradicts them. Turning wake detection off clears the history.
+  Thanks to @puritysb (PR #988).
+
 ### npm
 
+- Run `agentdeck update` to update the CLI and restart its running Node daemon.
+  Use `--check` to compare versions or `--no-restart` to defer the restart.
+  Thanks to @puritysb (PR #990).
+- IPS10 diagnostics now include counts of wake model trials, activations
+  and rollbacks. Thanks to @puritysb (PR #989).
+
+- The Node daemon can log IPS10 wake decisions as counts without recording
+  speech or transcripts in the diagnostics. Thanks to @puritysb (PR #988).
 - The Node daemon can answer spoken session status questions with AgentDeck
   Live. Daily mode preserves button and camera controls, rechecks ambiguous
   IPS10 calls locally and adjusts timing after replaying recent measurements.
-  Thanks to @puritysb (#977, PR #985).
+  Thanks to @puritysb (issue #977, PR #985).
+
+### Ulanzi
+
+- When the daemon disconnects, the offline message stays visible across the LCD
+  keys, including the outer columns. Thanks to @puritysb (PR #987).
 
 ## 2026-12-31 — Stream Deck 2.5.0
 

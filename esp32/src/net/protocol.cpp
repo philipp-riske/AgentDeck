@@ -2094,6 +2094,13 @@ void parseMessage(const char* json, size_t length, bool allowOta) {
         const char* text = obj["text"] | "";
         bool delivered = obj["delivered"] | false;
 #if defined(BOARD_IPS10)
+        // A generic delivery, transport failure or stale answer cannot teach
+        // the detector. The audio owner rechecks the exact generation.
+        if (delivered && text[0] && obj["requestId"].is<uint32_t>() &&
+            !strcmp(obj["via"] | "", "live-local") &&
+            !strcmp(obj["sessionId"] | "", "openclaw-personal")) {
+            Audio::micWakeAnswer(obj["requestId"].as<uint32_t>());
+        }
         Audio::micVoiceResult(delivered);
         IPS10Workspace::voiceTranscript(text);
 #endif
@@ -2134,6 +2141,7 @@ void parseMessage(const char* json, size_t length, bool allowOta) {
     } else if (strcmp(type, "mic_test") == 0) {
         // Continuous voice task owns RX; diagnostics must never steal frames.
         if (obj["gain"].is<int>()) Es8311::setMicGain(obj["gain"].as<int>());
+        Serial.printf("[WakeLearn] observer=%d\n",int(WakeWord::observerRunning()));
         Serial.printf("[MicTest] continuous rms=%u gain=%d ready=%d\n",
                       unsigned(Audio::micLevel()), Es8311::micGain(), int(Audio::micReady()));
 
